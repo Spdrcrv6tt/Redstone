@@ -1,49 +1,14 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useAppStore } from "@/lib/store";
 import { usePageVisible } from "@/hooks/usePageVisible";
 
 const FADE = { duration: 0.65, ease: [0.4, 0, 0.2, 1] as const };
 
-type AmbientOrbProps = {
-  className: string;
-  baseDuration: number;
-};
-
-function AmbientOrb({ className, baseDuration }: AmbientOrbProps) {
-  const [duration, setDuration] = useState(baseDuration);
-
-  useEffect(() => {
-    const retime = () => {
-      const factor = 0.5 + Math.random() * 1.1;
-      setDuration(baseDuration * factor);
-    };
-
-    retime();
-    let timerId = 0;
-
-    const schedule = () => {
-      const delay = 3500 + Math.random() * 5500;
-      timerId = window.setTimeout(() => {
-        retime();
-        schedule();
-      }, delay);
-    };
-
-    schedule();
-    return () => window.clearTimeout(timerId);
-  }, [baseDuration]);
-
-  return (
-    <div
-      className={`ambient-orb absolute rounded-full ${className}`}
-      style={{ animationDuration: `${duration}s` }}
-    />
-  );
-}
-
 export function AmbientBackground() {
+  const theme = useAppStore((s) => s.theme);
+  const isDark = theme === "dark";
   const live = usePageVisible();
 
   return (
@@ -64,11 +29,41 @@ export function AmbientBackground() {
         <div className="ambient-sky-field absolute inset-x-0">
           <div className="ambient-gemini-sky ambient-gemini-sky-animate absolute inset-0" />
           <div className="ambient-gemini-sky ambient-gemini-sky-alt ambient-gemini-sky-alt-animate absolute inset-0" />
+          <div className="ambient-aurora ambient-aurora-animate absolute inset-0" />
+          <div className="ambient-bloom ambient-bloom-animate absolute inset-0" />
         </div>
 
-        <AmbientOrb className="ambient-orb-1" baseDuration={9} />
-        <AmbientOrb className="ambient-orb-2" baseDuration={11} />
-        <AmbientOrb className="ambient-orb-3" baseDuration={7.5} />
+        <div
+          className={`ambient-orb ambient-orb-1 absolute rounded-full ${
+            isDark
+              ? "top-[0%] left-[12%] w-[min(840px,98vw)] h-[min(300px,34vh)]"
+              : "top-[2%] left-1/2 -translate-x-1/2 w-[min(860px,96vw)] h-[min(280px,32vh)]"
+          }`}
+        />
+
+        <div
+          className={`ambient-orb ambient-orb-2 absolute rounded-full ${
+            isDark
+              ? "top-[2%] right-[0%] w-[min(620px,80vw)] h-[min(260px,30vh)]"
+              : "top-[4%] right-[4%] w-[min(560px,74vw)] h-[min(240px,28vh)]"
+          }`}
+        />
+
+        <div
+          className={`ambient-orb ambient-orb-3 absolute rounded-full ${
+            isDark
+              ? "top-[6%] left-[38%] w-[min(480px,62vw)] h-[min(200px,22vh)]"
+              : "top-[8%] left-[34%] w-[min(440px,58vw)] h-[min(180px,20vh)]"
+          }`}
+        />
+
+        <div
+          className={`ambient-orb ambient-orb-4 absolute rounded-full ${
+            isDark
+              ? "top-[4%] right-[28%] w-[min(360px,48vw)] h-[min(160px,18vh)]"
+              : "top-[6%] right-[24%] w-[min(320px,44vw)] h-[min(140px,16vh)]"
+          }`}
+        />
 
         <div className="ambient-aurora-feather absolute inset-x-0 bottom-0 h-[52%]" />
       </div>
