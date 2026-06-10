@@ -118,7 +118,9 @@ export interface Conversation {
   model: string;
   createdAt: number;
   updatedAt: number;
-  /** Spatial workspace document (canvas mode). */
+  /** Irreversible — once "canvas", always spatial workspace for this chat. */
+  engineMode?: EngineMode;
+  /** Spatial workspace document (canvas conversations). */
   canvas?: CanvasDocument;
 }
 
@@ -176,6 +178,16 @@ export interface OllamaChatResponseChunk {
   eval_count?: number;
 }
 
+export type ThinkingOrbPath = "circular" | "triangular" | "atom" | "star4";
+
+export interface ThinkingOrbSettings {
+  count: number;
+  speed: number;
+  radius: number;
+  path: ThinkingOrbPath;
+  colors: string[];
+}
+
 export interface AppSettings {
   ollamaHost: string;
   localOllamaHost: string;
@@ -188,4 +200,5 @@ export interface AppSettings {
   systemPrompt: string;
   temperature: number;
   displayName: string;
+  thinkingOrbs: ThinkingOrbSettings;
 }

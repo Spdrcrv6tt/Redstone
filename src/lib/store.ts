@@ -4,8 +4,22 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { EMPTY_CANVAS } from "@/lib/canvas/defaults";
 import { applyCanvasPatches } from "@/lib/canvas/patches";
-import type { Conversation, Message, AppSettings, OllamaModel } from "@/types";
-import type { CanvasDocument, CanvasPatch, EngineMode, Theme } from "@/types";
+import type {
+  Conversation,
+  Message,
+  AppSettings,
+  OllamaModel,
+  Theme,
+} from "@/types";
+import type {
+  CanvasCardData,
+  CanvasDocument,
+  CanvasPatch,
+} from "@/types/canvas";
+import {
+  DEFAULT_THINKING_ORBS,
+  normalizeThinkingOrbs,
+} from "@/lib/thinking-orbs";
 import { generateId } from "@/lib/utils";
 import { generateTitle } from "@/lib/ollama";
 
@@ -24,7 +38,6 @@ interface AppState {
 
   // ui
   theme: Theme;
-  engineMode: EngineMode;
   sidebarExpanded: boolean;
   settingsOpen: boolean;
 
@@ -50,10 +63,15 @@ interface AppState {
   setSidebarExpanded: (expanded: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
 
-  setEngineMode: (mode: EngineMode) => void;
+  promoteConversationToCanvas: (conversationId: string) => void;
   getCanvas: (conversationId: string) => CanvasDocument;
   setCanvasDocument: (conversationId: string, canvas: CanvasDocument) => void;
   applyCanvasPatches: (conversationId: string, patches: CanvasPatch[]) => void;
+  updateCanvasNodeData: (
+    conversationId: string,
+    nodeId: string,
+    data: Partial<CanvasCardData>
+  ) => void;
 }
 
 export const PREFERRED_DEFAULT_MODEL = "gemma4:12b";
@@ -70,6 +88,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   systemPrompt: "",
   temperature: 0.7,
   displayName: "",
+  thinkingOrbs: DEFAULT_THINKING_ORBS,
 };
 
 export const useAppStore = create<AppState>()(
@@ -82,7 +101,6 @@ export const useAppStore = create<AppState>()(
       modelsError: null,
       settings: DEFAULT_SETTINGS,
       theme: "light",
-      engineMode: "chat",
       sidebarExpanded: false,
       settingsOpen: false,
 
@@ -194,7 +212,20 @@ export const useAppStore = create<AppState>()(
       setSidebarExpanded: (expanded) => set({ sidebarExpanded: expanded }),
       setSettingsOpen: (open) => set({ settingsOpen: open }),
 
-      setEngineMode: (mode) => set({ engineMode: mode }),
+      promoteConversationToCanvas: (conversationId) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId && c.engineMode !== "canvas"
+              ? {
+                  ...c,
+                  engineMode: "canvas" as const,
+                  canvas: c.canvas ?? EMPTY_CANVAS,
+                  updatedAt: Date.now(),
+                }
+              : c
+          ),
+        }));
+      },
 
       getCanvas: (conversationId) => {
         const conv = get().conversations.find((c) => c.id === conversationId);
@@ -221,6 +252,30 @@ export const useAppStore = create<AppState>()(
           }),
         }));
       },
+
+      updateCanvasNodeData: (conversationId, nodeId, data) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) => {
+            if (c.id !== conversationId) return c;
+            const canvas = c.canvas ?? EMPTY_CANVAS;
+            const patchNode = (nodes: typeof canvas.nodes) =>
+              nodes.map((n) =>
+                n.id === nodeId
+                  ? { ...n, data: { ...n.data, ...data } }
+                  : n
+              );
+            return {
+              ...c,
+              canvas: {
+                ...canvas,
+                nodes: patchNode(canvas.nodes),
+                draftNodes: patchNode(canvas.draftNodes),
+              },
+              updatedAt: Date.now(),
+            };
+          }),
+        }));
+      },
     }),
     {
       name: "redstone-app",
@@ -232,7 +287,6 @@ export const useAppStore = create<AppState>()(
         activeConversationId: s.activeConversationId,
         settings: s.settings,
         theme: s.theme,
-        engineMode: s.engineMode,
       }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<AppState> | undefined;
@@ -241,10 +295,6 @@ export const useAppStore = create<AppState>()(
           ...current,
           ...saved,
           theme: saved.theme ?? current.theme,
-          engineMode:
-            saved.engineMode === "canvas" || saved.engineMode === "chat"
-              ? saved.engineMode
-              : current.engineMode,
           settings: {
             ...DEFAULT_SETTINGS,
             ...saved.settings,
@@ -259,6 +309,7 @@ export const useAppStore = create<AppState>()(
               saved.settings?.debugMode ?? DEFAULT_SETTINGS.debugMode,
             localOllamaHost:
               saved.settings?.localOllamaHost ?? DEFAULT_SETTINGS.localOllamaHost,
+            thinkingOrbs: normalizeThinkingOrbs(saved.settings?.thinkingOrbs),
           },
         };
       },
