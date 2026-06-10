@@ -1,4 +1,3 @@
-import { needsUnconditionalDeepEnrich } from "@/lib/search/query-enhance";
 import type { SearchSource } from "@/types";
 
 /** Rough token estimate (~4 chars/token for English prose). */
@@ -42,10 +41,25 @@ function queryKeywords(query: string): string[] {
     "to",
     "a",
     "an",
+    "walk",
+    "through",
+    "during",
+    "sequence",
+    "events",
+    "me",
+    "official",
+    "mission",
+    "summary",
+    "site",
+    "nasa",
+    "gov",
+    "org",
+    "wikipedia",
   ]);
 
   return query
     .toLowerCase()
+    .replace(/site:\S+/g, " ")
     .replace(/[^\w\s-]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length > 2 && !stop.has(w));
@@ -108,31 +122,35 @@ export function extractRelevantParagraphs(
 const DEFAULT_MAX_CONTEXT_TOKENS = 4000;
 
 /**
- * Trim each source to keyword-relevant paragraphs and cap aggregate
- * injected context at maxTokens (default 2000).
+ * Cap aggregate injected context at maxTokens. Wikipedia extracts are
+ * pre-ranked in enrichSourcesWithDeepContent; only trim non-wiki sources here.
  */
 export function chunkSourcesForContext(
   sources: SearchSource[],
   query: string,
   maxTokens = DEFAULT_MAX_CONTEXT_TOKENS
 ): SearchSource[] {
-  const timelineQuery = needsUnconditionalDeepEnrich(query);
   let budget = maxTokens;
   const chunked: SearchSource[] = [];
 
   for (const source of sources.slice(0, 4)) {
     if (budget <= 0) break;
 
-    const extracted = timelineQuery
+    const maxChars = budget * 4;
+    const isPreRankedWiki =
+      /wikipedia extract/i.test(source.title) ||
+      (/wikipedia\.org/i.test(source.url) && source.snippet.length > 800);
+
+    const extracted = isPreRankedWiki
       ? source.snippet
       : extractRelevantParagraphs(source.snippet, query, 12);
+
     const snippet =
       extracted ||
-      source.snippet.slice(0, Math.min(source.snippet.length, budget * 4));
+      source.snippet.slice(0, Math.min(source.snippet.length, maxChars));
 
     const tokens = estimateTokens(snippet);
     if (tokens > budget) {
-      const maxChars = budget * 4;
       const trimmed = snippet.slice(0, maxChars);
       const lastPunct = Math.max(
         trimmed.lastIndexOf("."),
