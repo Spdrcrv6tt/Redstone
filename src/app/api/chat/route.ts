@@ -4,6 +4,7 @@ import {
   upstreamHeaders,
   CORS_HEADERS,
 } from "@/lib/proxy";
+import { reqLog } from "@/lib/request-log";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -30,6 +31,8 @@ export async function POST(req: NextRequest) {
   if (!ollamaBody.model) {
     return NextResponse.json({ error: "model is required" }, { status: 400 });
   }
+
+  reqLog("chat request", { model: ollamaBody.model, host });
 
   try {
     const upstream = await fetch(`${host}/api/chat`, {

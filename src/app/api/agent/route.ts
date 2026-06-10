@@ -30,6 +30,7 @@ import type {
   OrchestratorDecisionMeta,
   SearchMode,
 } from "@/types";
+import { reqLog } from "@/lib/request-log";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -344,11 +345,20 @@ export async function POST(req: NextRequest) {
   const userSystemPrompt =
     typeof _systemPrompt === "string" ? _systemPrompt : "";
 
+  reqLog("agent request", {
+    model: ollamaBody.model,
+    host,
+    searchMode,
+    debugMode,
+    query: rawUserQuery.slice(0, 120),
+  });
+
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
     async start(controller) {
       const emitStatus: StatusEmitter = (message, phase) => {
+        reqLog("status", { phase, message });
         const event: AgentStatusEvent = { message, phase };
         controller.enqueue(encoder.encode(encodeStatusLine(event)));
       };
@@ -383,6 +393,15 @@ export async function POST(req: NextRequest) {
 
         controller.enqueue(encoder.encode(encodeMetaLine(pipeline.meta)));
 
+        reqLog("pipeline complete", {
+          searchRan: pipeline.meta.searchDecision?.ran,
+          searchReason: pipeline.meta.searchDecision?.reason,
+          sources: pipeline.meta.sources?.length ?? 0,
+          images: pipeline.meta.images?.length ?? 0,
+        });
+
+        reqLog("ollama stream start", { model: ollamaBody.model, host });
+
         const upstream = await fetch(`${host}/api/chat`, {
           method: "POST",
           headers: upstreamHeaders(apiKey),
@@ -395,6 +414,10 @@ export async function POST(req: NextRequest) {
 
         if (!upstream.ok) {
           const text = await upstream.text();
+          reqLog("ollama error", {
+            status: upstream.status,
+            body: text.slice(0, 200),
+          });
           controller.enqueue(
             encoder.encode(
               JSON.stringify({
@@ -425,9 +448,11 @@ export async function POST(req: NextRequest) {
         } finally {
           reader.releaseLock();
         }
+        reqLog("ollama stream complete", { model: ollamaBody.model });
         controller.close();
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        reqLog("agent error", { error: msg });
         controller.enqueue(
           encoder.encode(JSON.stringify({ error: msg }) + "\n")
         );
