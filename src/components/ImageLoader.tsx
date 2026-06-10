@@ -36,7 +36,6 @@ export function ImageLoader({
 
     let cancelled = false;
     let stageTimer: ReturnType<typeof setTimeout> | undefined;
-    let restoreTimer: ReturnType<typeof setTimeout> | undefined;
 
     async function generate() {
       setError(null);
@@ -49,15 +48,20 @@ export function ImageLoader({
           if (!cancelled) setStatus("Generating image...");
         }, 2500);
 
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 9 * 60 * 1000);
+
         const res = await fetch("/api/generate-image", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             positive_prompt: spec.positive_prompt,
             negative_prompt: spec.negative_prompt,
             model,
           }),
         });
+        clearTimeout(timeout);
 
         const data = (await res.json()) as { url?: string; error?: string };
         if (!res.ok) {
@@ -69,18 +73,17 @@ export function ImageLoader({
 
         if (cancelled) return;
 
-        setStatus("Restoring AI engine...");
-        restoreTimer = setTimeout(() => {
-          if (!cancelled) {
-            setImageUrl(data.url!);
-            onBuiltRef.current?.(data.url!);
-          }
-        }, 1500);
+        setImageUrl(data.url!);
+        onBuiltRef.current?.(data.url!);
       } catch (err) {
         if (!cancelled) {
-          setError(
-            err instanceof Error ? err.message : "Generation failed."
-          );
+          const message =
+            err instanceof DOMException && err.name === "AbortError"
+              ? "Generation timed out — ComfyUI may be stalled on VRAM. Close other GPU apps and try again."
+              : err instanceof Error
+                ? err.message
+                : "Generation failed.";
+          setError(message);
           setStatus("Generation failed.");
         }
       }
@@ -91,7 +94,6 @@ export function ImageLoader({
     return () => {
       cancelled = true;
       if (stageTimer) clearTimeout(stageTimer);
-      if (restoreTimer) clearTimeout(restoreTimer);
     };
   }, [
     spec.url,
