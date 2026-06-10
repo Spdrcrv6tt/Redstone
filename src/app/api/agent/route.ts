@@ -8,8 +8,10 @@ import {
   executeSearch,
   executeWebSearches,
   enrichSourcesForList,
+  enrichSourcesWithDeepContent,
   resolveBraveApiKey,
 } from "@/lib/search/brave";
+import { enhanceSearchQuery } from "@/lib/search/query-enhance";
 import { finalizeVisualMode, planTurn } from "@/lib/search/coordinator";
 import {
   imagePlanFromOrchestrator,
@@ -62,19 +64,6 @@ const BLACKLISTED_SOURCE_DOMAINS = [
   "memory-beta.fandom.com",
 ];
 
-/** Append authoritative domain filters for niche queries before Brave execution. */
-function applyDomainFiltersToQuery(query: string): string {
-  let finalSearchQuery = query.trim();
-  const lower = finalSearchQuery.toLowerCase();
-
-  if (lower.includes("enterprise") || lower.includes("star trek")) {
-    finalSearchQuery +=
-      " site:en.wikipedia.org OR site:memory-alpha.fandom.com";
-  }
-
-  return finalSearchQuery;
-}
-
 function filterBlacklistedSources(sources: SearchSource[]): SearchSource[] {
   return sources.filter((source) => {
     try {
@@ -98,6 +87,7 @@ interface PipelineInput {
   searchMode: SearchMode;
   routerModel: string;
   debugMode: boolean;
+  userSystemPrompt: string;
   emitStatus: StatusEmitter;
 }
 
@@ -118,6 +108,7 @@ async function runAgentPipeline(input: PipelineInput): Promise<PipelineResult> {
     searchMode,
     routerModel,
     debugMode,
+    userSystemPrompt,
     emitStatus,
   } = input;
 
@@ -233,32 +224,100 @@ async function runAgentPipeline(input: PipelineInput): Promise<PipelineResult> {
 
   const webQuery =
     overrideWebQuery || draftPlan.webSearchQuery;
-  const finalSearchQuery = applyDomainFiltersToQuery(webQuery);
+  const finalSearchQuery = enhanceSearchQuery(webQuery);
 
-  if (runWebSearch && finalSearchQuery && braveKey) {
+  const imagePlanEarly = watchdogSuppressImage
+    ? null
+    : overrideImagePlan ?? draftPlan.imageSearch;
+
+  const needsWeb = runWebSearch && !!finalSearchQuery && !!braveKey;
+  const needsImage = !!imagePlanEarly && !!braveKey;
+
+  if (runWebSearch && !braveKey) {
+    searchError = "Brave Search API key is not configured";
+  } else if (needsWeb || needsImage) {
     emitStatus("searching", "Querying live web endpoints...");
     const t0 = Date.now();
-    try {
-      if (draftPlan.exhaustiveList && !overrideWebQuery) {
-        const queries = [
-          applyDomainFiltersToQuery(draftPlan.webSearchQuery),
-          ...draftPlan.supplementalWebQueries.map(applyDomainFiltersToQuery),
-        ];
-        sources = await executeWebSearches(queries, braveKey, 10);
-        sources = await enrichSourcesForList(sources);
-      } else {
+
+    const webTask = async (): Promise<{
+      sources: SearchSource[];
+      searchError?: string;
+    }> => {
+      if (!needsWeb) return { sources: [] };
+      try {
+        if (draftPlan.exhaustiveList && !overrideWebQuery) {
+          const queries = [
+            enhanceSearchQuery(draftPlan.webSearchQuery),
+            ...draftPlan.supplementalWebQueries.map(enhanceSearchQuery),
+          ];
+          let batch = await executeWebSearches(queries, braveKey, 10);
+          batch = await enrichSourcesForList(batch);
+          batch = filterBlacklistedSources(batch);
+          batch = await enrichSourcesWithDeepContent(batch);
+          return { sources: batch };
+        }
         const webOnly = await executeSearch(finalSearchQuery, null, braveKey);
-        sources = webOnly.sources;
-        searchError = webOnly.searchError;
+        let batch = webOnly.sources;
+        if (webOnly.searchError) {
+          return { sources: batch, searchError: webOnly.searchError };
+        }
+        batch = filterBlacklistedSources(batch);
+        batch = await enrichSourcesWithDeepContent(batch);
+        return { sources: batch };
+      } catch (err) {
+        return {
+          sources: [],
+          searchError:
+            err instanceof Error ? err.message : "Web search failed",
+        };
       }
-      sources = filterBlacklistedSources(sources);
-    } catch (err) {
-      searchError =
-        err instanceof Error ? err.message : "Web search failed";
+    };
+
+    const imageTask = async (): Promise<{
+      images: AgentStreamMeta["images"];
+      imageError?: string;
+      fallbackSources: SearchSource[];
+    }> => {
+      if (!needsImage || !imagePlanEarly) {
+        return { images: [], fallbackSources: [] };
+      }
+      try {
+        const withImages = await executeSearch(
+          "",
+          imagePlanEarly,
+          braveKey,
+          { skipWeb: true }
+        );
+        return {
+          images: withImages.images,
+          imageError: withImages.imageError,
+          fallbackSources: withImages.sources,
+        };
+      } catch (err) {
+        return {
+          images: [],
+          imageError:
+            err instanceof Error ? err.message : "Image search failed",
+          fallbackSources: [],
+        };
+      }
+    };
+
+    const [webResult, imageResult] = await Promise.all([
+      webTask(),
+      imageTask(),
+    ]);
+
+    sources = webResult.sources;
+    searchError = webResult.searchError;
+    images = imageResult.images;
+    imageError = imageResult.imageError;
+    if (!sources.length && runWebSearch && imageResult.fallbackSources.length) {
+      sources = imageResult.fallbackSources;
     }
+
     searchMs = Date.now() - t0;
-  } else if (runWebSearch && !braveKey) {
-    searchError = "Brave Search API key is not configured";
+    imageMs = Date.now() - t0;
   }
 
   const turnPlan = planTurn(
@@ -268,31 +327,12 @@ async function runAgentPipeline(input: PipelineInput): Promise<PipelineResult> {
     priorImageUrls
   );
 
-  const imagePlan = watchdogSuppressImage
-    ? null
-    : overrideImagePlan ?? turnPlan.imageSearch;
-
-  if (imagePlan && braveKey) {
-    emitStatus("searching", "Querying live web endpoints...");
-    const t0 = Date.now();
-    const withImages = await executeSearch(
-      webQuery || turnPlan.webSearchQuery,
-      imagePlan,
-      braveKey,
-      { skipWeb: sources.length > 0 || !runWebSearch }
-    );
-    images = withImages.images;
-    imageError = withImages.imageError;
-    if (!sources.length && runWebSearch) sources = withImages.sources;
-    imageMs = Date.now() - t0;
-  }
-
   const visualMode = finalizeVisualMode(turnPlan, images.length);
 
   emitStatus("injecting", "Purifying and binding verified context...");
 
   const systemContent = buildAugmentedSystemPrompt(
-    "",
+    userSystemPrompt,
     turnPlan,
     sources,
     visualMode,
@@ -323,7 +363,6 @@ async function runAgentPipeline(input: PipelineInput): Promise<PipelineResult> {
     ...(debugMode
       ? {
           debug: {
-            systemPrompt: systemContent,
             upstreamMessages,
             ...(searchMs !== undefined ? { searchMs } : {}),
             ...(imageMs !== undefined ? { imageMs } : {}),
@@ -424,18 +463,9 @@ export async function POST(req: NextRequest) {
           searchMode,
           routerModel,
           debugMode,
+          userSystemPrompt,
           emitStatus,
         });
-
-        if (userSystemPrompt.trim()) {
-          const sys = pipeline.upstreamMessages[0];
-          if (sys?.role === "system") {
-            sys.content = `${sys.content}\n\nUser settings:\n${userSystemPrompt.trim()}`;
-            if (pipeline.meta.debug) {
-              pipeline.meta.debug.systemPrompt = sys.content;
-            }
-          }
-        }
 
         controller.enqueue(encoder.encode(encodeMetaLine(pipeline.meta)));
 

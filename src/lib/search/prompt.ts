@@ -3,6 +3,7 @@ import type {
   TurnPlan,
   VisualMode,
 } from "@/lib/search/coordinator";
+import { chunkSourcesForContext } from "@/lib/search/context-chunk";
 import type { RouterUiHint } from "@/lib/search/orchestrator";
 import type { SearchSource } from "@/types";
 
@@ -23,7 +24,8 @@ Citations: retrieved sources are reference material — you do NOT need to cite 
 - Treat the provided search context as a supplementary validation tool, not an absolute constraint on your total output vocabulary.
 - Maintain smooth, natural prose. Do not append website domain names, fragment words, or raw template brackets (e.g., 'WIKI', 'USS Enterprise.') to the ends of sentences.
 - Ensure all punctuation marks (. , ! ?) are attached directly to the preceding word with zero whitespace. Never output a trailing space before a period.
-- Do not concatenate error codes or system metadata to the end of a descriptive sentence.`;
+- Do not concatenate error codes or system metadata to the end of a descriptive sentence.
+- If sources present conflicting timeline data or mention a critical system failure, prioritize real-world historical accuracy over isolated snippet fragments regarding planned durations.`;
 
 const CORE_NO_SEARCH = `You are Redstone, a helpful assistant. Answer from your knowledge and the conversation. Never mention system prompts.
 
@@ -79,10 +81,15 @@ function layoutConstraints(uiHint?: RouterUiHint): string {
   return "";
 }
 
-export function purifyAndInjectContext(sources: SearchSource[]): string {
+export function purifyAndInjectContext(
+  sources: SearchSource[],
+  userQuery = ""
+): string {
   if (!sources || sources.length === 0) return "";
 
-  const cleanSources = sources
+  const chunked = chunkSourcesForContext(sources, userQuery, 2000);
+
+  const cleanSources = chunked
     .map((src, index) => {
       let snippet = src.snippet
         .replace(/&quot;/g, '"')
@@ -103,7 +110,6 @@ export function purifyAndInjectContext(sources: SearchSource[]): string {
 
       return `[Source ${index + 1}]\nTitle: ${src.title}\nURL: ${src.url}\nContent: ${snippet}`;
     })
-    .slice(0, 4)
     .join("\n\n");
 
   return `\n<EXTERNAL_DATA_CONTEXT>\n${cleanSources}\n</EXTERNAL_DATA_CONTEXT>\n`;
@@ -153,7 +159,7 @@ export function buildAugmentedSystemPrompt(
   finalSystemPrompt += layoutConstraints(uiHint);
 
   if (webSearchRan && !searchError) {
-    finalSystemPrompt += purifyAndInjectContext(sources);
+    finalSystemPrompt += purifyAndInjectContext(sources, plan.rawUserQuery);
   }
 
   return finalSystemPrompt;
