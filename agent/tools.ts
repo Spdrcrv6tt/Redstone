@@ -104,7 +104,8 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
     let timedOut = false;
     let finished = false;
     let fallback: ReturnType<typeof setTimeout> | undefined;
-    const kill = () => {
+    let killing = false;
+    const killNow = () => {
       if (msysPid && existsSync(MSYS_KILL)) spawnSync(MSYS_KILL, ["-9", "--", `-${msysPid}`], { windowsHide: true });
       killTree(child.pid);
       // If something still holds the output pipes open, don't hang the agent waiting for it.
@@ -113,6 +114,20 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
         child.stderr.destroy();
         finish(null);
       }, 3000);
+    };
+    const kill = () => {
+      if (killing) return;
+      killing = true;
+      if (msysPid) return killNow();
+      // Stopped in the first instant: bash hasn't reported its process group yet, and without it the programs
+      // it starts can't be reached. Wait (briefly) for that line before killing.
+      const t0 = Date.now();
+      const wait = setInterval(() => {
+        if (msysPid || Date.now() - t0 > 1500) {
+          clearInterval(wait);
+          killNow();
+        }
+      }, 20);
     };
     const timer = setTimeout(() => {
       timedOut = true;

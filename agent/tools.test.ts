@@ -157,6 +157,21 @@ test("bash: something left running in the background doesn't hold the command op
   );
 });
 
+test("bash: a stop in the first instant still ends what bash starts", async () => {
+  for (const delay of [0, 50, 150]) {
+    const ac = new AbortController();
+    const c = ctx({ signal: ac.signal });
+    setTimeout(() => ac.abort(), delay);
+    await IMPLS.bash({ command: "sleep 47" }, c);
+    await new Promise((r) => setTimeout(r, 300));
+    const left = await IMPLS.powershell(
+      { command: "@(Get-CimInstance Win32_Process -Filter \"Name='sleep.exe'\" | Where-Object { $_.CommandLine -like '* 47*' }).Count" },
+      ctx()
+    );
+    assert.match(left.output.trim(), /^0/, `sleep left running after a stop at ${delay} ms`);
+  }
+});
+
 test("bash: a stop also ends programs bash started (sleep, python)", async () => {
   const ac = new AbortController();
   const c = ctx({ signal: ac.signal });
