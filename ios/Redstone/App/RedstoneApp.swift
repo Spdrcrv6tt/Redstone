@@ -18,6 +18,8 @@ struct RedstoneApp: App {
 @Observable @MainActor
 final class Session {
     var chat: ChatStore?
+    /// Redstone Code, for the same sign-in.
+    var code: CodeStore?
     let settings = SettingsStore()
     /// A prompt handed to the app by a link (redstone://new?prompt=...) or the Ask Redstone shortcut.
     var pendingPrompt: String?
@@ -29,9 +31,9 @@ final class Session {
 
     init() {
         if ProcessInfo.processInfo.arguments.contains("-demo") {
-            start(DemoAPI())
+            start(DemoAPI(), code: DemoCodeAPI())
         } else if let token = Keychain.get("token") {
-            start(LiveAPI(baseURL: server, token: token))
+            start(LiveAPI(baseURL: server, token: token), code: LiveCodeAPI(baseURL: server, token: token))
         }
         takePendingPrompt()
         NotificationCenter.default.addObserver(forName: .redstonePrompt, object: nil, queue: .main) { [weak self] _ in
@@ -51,18 +53,23 @@ final class Session {
         let token = try await LiveAPI.login(server: server, username: username, password: password)
         Keychain.set(token, for: "token")
         UserDefaults.standard.set(server.absoluteString, forKey: "server")
-        start(LiveAPI(baseURL: server, token: token))
+        start(LiveAPI(baseURL: server, token: token), code: LiveCodeAPI(baseURL: server, token: token))
     }
 
     func signOut() {
         Keychain.set(nil, for: "token")
+        Keychain.set(nil, for: LiveCodeAPI.keychainAccount)
         DiskCache().clear()
         chat = nil
+        code = nil
     }
 
-    private func start(_ api: RedstoneAPI) {
+    private func start(_ api: RedstoneAPI, code codeAPI: CodeAPI) {
         let store = ChatStore(api: api, settings: settings)
         chat = store
+        let codeStore = CodeStore(api: codeAPI)
+        codeStore.onSignedOut = { [weak store] in store?.signedOut = true }
+        code = codeStore
         Task {
             await settings.connect(api)
             await store.refresh()

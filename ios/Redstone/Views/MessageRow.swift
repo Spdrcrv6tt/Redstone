@@ -59,7 +59,7 @@ struct UserBubble: View {
 
 /// Your message's text. Past about twelve lines it is clipped with a fade and "Show more", as the Claude
 /// app does, so a long prompt doesn't push the reply off the screen.
-private struct CollapsibleText: View {
+struct CollapsibleText: View {
     let text: String
     @State private var expanded = false
     @State private var fullHeight: CGFloat = 0

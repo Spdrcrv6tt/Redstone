@@ -418,7 +418,7 @@ private struct BuildingStatus: View {
 }
 
 /// Top-down wipe: solid above the front, a soft band at it, clear below.
-private struct SweepMask: View {
+struct SweepMask: View {
     let front: CGFloat
     let band: CGFloat
 

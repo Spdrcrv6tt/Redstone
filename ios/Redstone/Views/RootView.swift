@@ -1,11 +1,14 @@
 import SwiftUI
 
+/// What the main area shows: the chats, or Redstone Code.
+enum AppSection: Hashable, Sendable { case chats, code }
+
 struct RootView: View {
     @Environment(Session.self) private var session
 
     var body: some View {
         if let chat = session.chat, !chat.signedOut {
-            MainView(chat: chat)
+            MainView(chat: chat, code: session.code)
                 .environment(\.api, chat.api)
                 .environment(session.settings)
         } else {
@@ -18,40 +21,59 @@ struct RootView: View {
 /// iPad: the chat list stays in a sidebar.
 struct MainView: View {
     @Bindable var chat: ChatStore
+    var code: CodeStore?
+    @Environment(Session.self) private var session
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var composer = ComposerModel()
     @State private var drawerOpen = false
     @State private var showSettings = false
     @State private var lastActive = Date()
+    @State private var section: AppSection = .chats
 
     var body: some View {
         Group {
             if sizeClass == .regular {
                 NavigationSplitView {
-                    ConversationDrawer(chat: chat, openSettings: { showSettings = true }) {}
+                    ConversationDrawer(chat: chat, section: $section, codeRunning: codeRunning, openSettings: { showSettings = true }) {}
                         .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
                         .tint(Color.primary)
                 } detail: {
-                    ChatScreen(chat: chat, composer: composer, showsMenuButton: false) {}
+                    detail(showsMenuButton: false) {}
                 }
             } else {
-                DrawerShell(isOpen: $drawerOpen) {
-                    ChatScreen(chat: chat, composer: composer, showsMenuButton: true) { setDrawer(true) }
+                // In an open Code session the left edge belongs to the back swipe, not the drawer.
+                DrawerShell(isOpen: $drawerOpen, edgeSwipe: !(section == .code && !(code?.path.isEmpty ?? true))) {
+                    detail(showsMenuButton: true) { setDrawer(true) }
                 } drawer: {
                     NavigationStack {
-                        ConversationDrawer(chat: chat, openSettings: { showSettings = true }) { setDrawer(false) }
+                        ConversationDrawer(chat: chat, section: $section, codeRunning: codeRunning, openSettings: { showSettings = true }) { setDrawer(false) }
                     }
                     .tint(Color.primary)
                 }
             }
         }
+        .onChange(of: session.pendingPrompt) { _, prompt in
+            if prompt != nil { section = .chats }
+        }
         .sheet(isPresented: $showSettings) { SettingsView(chat: chat) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, Date().timeIntervalSince(lastActive) > 2 {
                 Task { await chat.resume() }
+                if section == .code, let code { Task { await code.resume() } }
             }
             if phase != .active { lastActive = Date() }
+        }
+    }
+
+    private var codeRunning: Bool { code?.sessions.contains(where: \.running) ?? false }
+
+    /// The chat, or Redstone Code when it's picked in the drawer.
+    @ViewBuilder private func detail(showsMenuButton: Bool, openDrawer: @escaping () -> Void) -> some View {
+        if section == .code, let code {
+            CodeRoot(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
+        } else {
+            ChatScreen(chat: chat, composer: composer, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
         }
     }
 
@@ -69,6 +91,8 @@ struct MainView: View {
 /// so they never fight the thread's scrolling or the chat list's swipe actions.
 struct DrawerShell<Main: View, Drawer: View>: View {
     @Binding var isOpen: Bool
+    /// Whether a swipe from the left edge opens the drawer (off while a pushed view needs it for going back).
+    var edgeSwipe = true
     @ViewBuilder var main: () -> Main
     @ViewBuilder var drawer: () -> Drawer
     @State private var drag: CGFloat = 0
@@ -104,7 +128,7 @@ struct DrawerShell<Main: View, Drawer: View>: View {
                     }
                     .offset(x: x)
                     .accessibilityHidden(isOpen)
-                    .simultaneousGesture(openDrag(width), including: isOpen ? .subviews : .all)
+                    .simultaneousGesture(openDrag(width), including: isOpen || !edgeSwipe ? .subviews : .all)
             }
         }
     }
