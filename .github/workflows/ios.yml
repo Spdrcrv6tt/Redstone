@@ -52,7 +52,8 @@ jobs:
 
       - name: Errors
         if: failure()
-        run: grep -E "error:|warning: .*(isolated|Sendable)|Testing failed|failed \(" xcodebuild.log | sort -u | head -150 || true
+        run: |
+          grep -E "error:|warning: .*(isolated|Sendable)|Testing failed|failed \(" xcodebuild.log | sort -u | head -150 || true
 
       - name: Export screenshots
         if: always()
