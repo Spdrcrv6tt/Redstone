@@ -293,11 +293,16 @@ final class LiveAudio: @unchecked Sendable {
         defer { micLock.unlock() }
 
         let format = buffer.format
+        // A buffer can arrive mid-reconfiguration with a 0 Hz format; never build a converter from that.
+        guard format.sampleRate > 0, format.channelCount > 0, buffer.frameLength > 0 else {
+            stateLock.withLock { emptyCount += 1 }
+            return
+        }
         if micConverter?.inputFormat != format {
             micConverter = AVAudioConverter(from: format, to: Self.wireFormat)
             micConverter?.downmix = true
         }
-        guard let converter = micConverter, format.sampleRate > 0 else { return }
+        guard let converter = micConverter else { return }
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.wireFormat.sampleRate / format.sampleRate) + 64
         if (micBuffer?.frameCapacity ?? 0) < capacity {
             micBuffer = AVAudioPCMBuffer(pcmFormat: Self.wireFormat, frameCapacity: capacity)
@@ -343,7 +348,7 @@ final class LiveAudio: @unchecked Sendable {
         micLock.withLock {
             transcriberInput = input
             transcriberFormat = format
-            transcriberConverter = format.flatMap { AVAudioConverter(from: Self.wireFormat, to: $0) }
+            transcriberConverter = format.flatMap { $0.sampleRate > 0 && $0.channelCount > 0 ? AVAudioConverter(from: Self.wireFormat, to: $0) : nil }
         }
     }
 
@@ -470,6 +475,7 @@ final class LiveAudio: @unchecked Sendable {
             for i in 0..<count { samples[i] = Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self)) }
         }
         source.frameLength = AVAudioFrameCount(count)
+        guard inFormat.sampleRate > 0 else { return nil }
         if rateConverter?.inputFormat != inFormat { rateConverter = AVAudioConverter(from: inFormat, to: playFormat) }
         guard let converter = rateConverter,
               let out = AVAudioPCMBuffer(pcmFormat: playFormat, frameCapacity: AVAudioFrameCount(Double(count) * playFormat.sampleRate / rate) + 64),
