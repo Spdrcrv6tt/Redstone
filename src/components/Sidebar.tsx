@@ -27,6 +27,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowDownloadRegular,
+  CodeBlockRegular,
   ComposeRegular,
   DeleteRegular,
   MoreHorizontalRegular,
@@ -48,6 +49,7 @@ const useStyles = makeStyles({
   brand: { display: "flex", alignItems: "center", gap: "10px", flex: "1 1 auto", fontWeight: tokens.fontWeightSemibold, fontSize: tokens.fontSizeBase400 },
   mark: { width: "22px", height: "22px" },
   newChat: { width: "100%", justifyContent: "flex-start", marginTop: tokens.spacingVerticalS },
+  nav: { width: "100%", justifyContent: "flex-start", marginTop: "2px" },
   search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS },
   body: { paddingLeft: tokens.spacingHorizontalS, paddingRight: tokens.spacingHorizontalS },
   group: {
@@ -187,6 +189,10 @@ export function Sidebar() {
               New chat
             </Button>
           </Tooltip>
+          {/* A full page load, so Cloudflare Access can ask for its sign-in on the way in. */}
+          <Button as="a" href="/code" className={s.nav} appearance="subtle" icon={<CodeBlockRegular />}>
+            Code
+          </Button>
           <SearchBox
             className={s.search}
             placeholder="Search chats"
