@@ -33,6 +33,6 @@ export function spokenVoice(): string {
 }
 
 /** Live mode's turn check and transcript clean-up instructions. */
-export function liveText(name: "live-turn.md" | "live-clean.md", fallback: string): string {
+export function liveText(name: "live-turn.md" | "live-clean.md" | "live-judge.md", fallback: string): string {
   return configText(name, fallback);
 }

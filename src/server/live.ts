@@ -1,6 +1,6 @@
 import "server-only";
 import { config, ollamaHeaders } from "./config";
-import { getModel } from "./ollama";
+import { chatStream, getModel } from "./ollama";
 import { preparePrompt, toolDefs, toolsFor } from "./agent";
 import { liveText } from "./voice";
 import * as store from "./store";
@@ -14,6 +14,8 @@ import type { TurnSettings } from "@/lib/types";
 
 const TURN_FALLBACK =
   "[Live voice check, not from the user] The user's last message is live speech-to-text, and they have paused. Judge only whether they have finished their turn and expect your reply now. Answer DONE or WAIT.";
+const JUDGE_FALLBACK =
+  "[Live voice check, not from the user] The user's last message is live speech-to-text and they have paused. On the first line write DONE if they have finished their turn, or WAIT if they are mid-thought. Then write a clean transcript of what they said.";
 const CLEAN_FALLBACK =
   "[Live voice check, not from the user] The user's last message is raw speech-to-text. Rewrite it as a clean transcript and reply with only that.";
 
@@ -79,6 +81,46 @@ export async function turnDone(conversationId: string | null, settings: TurnSett
   return { p: Math.round(p * 1000) / 1000, ms: Date.now() - started, promptTokens: data.prompt_eval_count };
 }
 
+function doneProbability(top: { token: string; logprob: number }[], answer: string): number {
+  let done = 0;
+  let wait = 0;
+  for (const t of top) {
+    const word = t.token.trim().toUpperCase();
+    if (!word) continue;
+    if ("DONE".startsWith(word) && word.length >= 2) done += Math.exp(t.logprob);
+    else if ("WAIT".startsWith(word)) wait += Math.exp(t.logprob);
+  }
+  if (done + wait > 0) return Math.round((done / (done + wait)) * 1000) / 1000;
+  return answer.trim().toUpperCase().startsWith("D") ? 0.9 : 0.1;
+}
+
+/**
+ * One pass for a pause: the first token is DONE or WAIT (its probability is the turn check), and the
+ * clean transcript follows. Yields `{ p }` as soon as the first token arrives, then `{ text }`.
+ */
+export async function* judgePause(conversationId: string | null, settings: TurnSettings, heard: string, signal?: AbortSignal) {
+  const started = Date.now();
+  const body = await withPrefix(conversationId, settings, heard, liveText("live-judge.md", JUDGE_FALLBACK));
+  body.options = { ...body.options, num_predict: Math.min(1200, Math.ceil(heard.length / 2) + 60), stop: [String.fromCharCode(10)] };
+  let content = "";
+  let sentP = false;
+  for await (const chunk of chatStream({ ...body, logprobs: true, top_logprobs: 20 }, signal ?? new AbortController().signal)) {
+    const c = chunk as typeof chunk & { logprobs?: LogProb[] };
+    if (!sentP && c.logprobs?.length) {
+      sentP = true;
+      yield { p: doneProbability(c.logprobs[0].top_logprobs ?? [], c.logprobs[0].token), ms: Date.now() - started };
+    }
+    content += c.message?.content ?? "";
+  }
+  const colon = content.indexOf(":");
+  const verdict = colon >= 0 ? content.slice(0, colon) : content;
+  if (!sentP) yield { p: verdict.trim().toUpperCase().startsWith("D") ? 0.9 : 0.1, ms: Date.now() - started };
+  let text = (colon >= 0 ? content.slice(colon + 1) : "").trim().replace(/^["“]|["”]$/g, "").trim();
+  const sane = text && text.length <= heard.length * 1.5 + 40 && text.length >= heard.length * 0.4;
+  if (!sane) text = heard.trim();
+  yield { text, ms: Date.now() - started };
+}
+
 /** Speech-to-text cleaned up with the conversation as context: recognizer errors, punctuation, filler. */
 export async function cleanTranscript(conversationId: string | null, settings: TurnSettings, heard: string, signal?: AbortSignal) {
   const started = Date.now();
@@ -92,12 +134,25 @@ export async function cleanTranscript(conversationId: string | null, settings: T
   return { text, changed: text !== heard.trim(), ms: Date.now() - started, promptTokens: data.prompt_eval_count };
 }
 
+/** Take back a user message (and the reply to it) that the user hadn't finished. */
+export function retractMessage(conversationId: string, messageId: string): boolean {
+  const m = store.getMessages(conversationId).find((x) => x.id === messageId && x.role === "user");
+  if (!m) return false;
+  store.truncateAfter(conversationId, messageId, true);
+  return true;
+}
+
 /** After an interruption, keep only what the user actually heard of the reply. */
 export function truncateReply(conversationId: string, messageId: string, heard: string): boolean {
   const m = store.getMessages(conversationId).find((x) => x.id === messageId && x.role === "assistant");
   if (!m) return false;
   const kept = heard.trim();
-  if (!kept || kept.length >= m.content.trim().length) return false;
+  if (!kept) {
+    // Cut off before a word of it was heard: as far as the conversation goes, it was never said.
+    store.truncateAfter(conversationId, messageId, true);
+    return true;
+  }
+  if (kept.length >= m.content.trim().length) return false;
   store.saveMessage(conversationId, { ...m, content: kept }, false);
   return true;
 }

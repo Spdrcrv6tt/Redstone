@@ -21,7 +21,8 @@ the API). One socket per Live session. Text frames are JSON; binary frames are a
 |---|---|
 | `{"t":"hello","conversationId":"<id>","settings":{…},"voice":"alba"}` | First message. `conversationId` is the open chat, or a new lowercase UUID for a new chat (the server creates it on the first reply). `settings` is the same object the app sends with a turn (`model`, `displayName`, `systemPrompt`, `searchMode`, `imageTool`, `temperature`, `numCtx`, `think`); the server adds `spoken: true`. Live sends `think: false` unless the user picked otherwise. |
 | binary | Microphone audio: 16-bit little-endian PCM, mono, 16 kHz, any frame size (20 to 40 ms is ideal). Echo-cancelled on the phone (voice processing), so the server keeps listening while it talks. Send continuously while not muted, including while the reply plays. |
-| `{"t":"played","seq":N}` | Segment `N` finished playing on the phone. Used to know what you actually heard if you interrupt. |
+| `{"t":"playing","seq":N}` | Segment `N` started playing on the phone. |
+| `{"t":"played","seq":N}` | Segment `N` finished playing on the phone. With `playing`, this tells the server how much of the reply you actually heard if you interrupt. |
 | `{"t":"mute","on":true}` / `false` | Mute toggled. While muted, send no audio; the server drops anything half-heard. |
 | `{"t":"interrupt"}` | The user tapped to cut the reply off. |
 | `{"t":"end"}` | Leaving Live. The server stops any reply in progress and closes. |
@@ -46,11 +47,12 @@ the API). One socket per Live session. Text frames are JSON; binary frames are a
 - **Hearing:** Silero VAD finds speech; Parakeet TDT 0.6B v3 transcribes it with punctuation and casing.
 - **When to send:** at every pause the server asks two things: Smart Turn v3.2 (from the sound: intonation,
   trailing off) and the chat model itself, with the whole conversation in front of it, for the chance you
-  are done. The combined chance sets the wait: about 0.8 s after a finished sentence, up to 12 s after
+  are done. The combined chance sets the wait: about 0.6 s after a finished sentence, up to 12 s after
   "uhhh and…". Talking again inside the wait just continues the same message.
-- **Transcript:** before sending, the chat model cleans the transcript with the conversation as context:
-  recognizer mistakes in names and terms, punctuation, hyphens, numbers, fillers.
+- **Transcript:** the same call to the chat model also returns a clean transcript, using the conversation
+  as context: recognizer mistakes in names and terms, punctuation, hyphens, numbers, fillers.
 - **Reply:** a normal turn with `spoken: true` (a spoken-style prompt). Text is spoken sentence by sentence
   as it streams, in a local neural voice (Kyutai Pocket TTS).
 - **Interrupting:** talking over the reply stops it within a few hundred ms (`flush`), the stored reply is
-  cut to what was actually played, and what you said becomes the next message.
+  cut to what was actually played, and what you said becomes the next message. If you cut in before a
+  word of the reply played, your previous message is taken back and joined with what you say now.
