@@ -1,53 +1,56 @@
 import SwiftUI
 
-/// Live voice chat, as a pill in place of the composer: listen, send when you pause, read the reply
-/// aloud, listen again. Everything said shows up in the conversation as ordinary messages.
+/// Live voice chat, as a pill in place of the composer. The PC hears, decides when you're done, and speaks the
+/// reply; you can talk over it. Everything said shows up in the conversation as ordinary messages.
 struct LiveBar: View {
     let chat: ChatStore
     var end: () -> Void
-    @State private var dictation = Dictation()
-    @State private var phase: Phase = .starting
-    @State private var heard = ""
-    @State private var problem: String?
-    @State private var muted = false
-    @State private var lastChange = Date()
-    @State private var waitingFor = 0
+    @State private var live: LiveSession
+    @Environment(\.scenePhase) private var scenePhase
 
-    enum Phase: Equatable { case starting, listening, thinking, speaking }
+    init(chat: ChatStore, end: @escaping () -> Void) {
+        self.chat = chat
+        self.end = end
+        _live = State(initialValue: LiveSession(chat: chat))
+    }
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(problem ?? (heard.isEmpty ? statusText : heard))
+            Text(caption)
                 .font(.subheadline)
-                .foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Look.ember))
+                .foregroundStyle(live.problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Look.ember))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
                 .contentTransition(.opacity)
-                .animation(.smooth, value: heard)
+                .animation(.smooth, value: caption)
 
             GlassEffectContainer(spacing: 14) {
                 HStack(spacing: 14) {
                     Button {
-                        muted.toggle()
-                        if muted { dictation.stop() } else if phase == .listening || phase == .starting { Task { await listen() } }
+                        live.toggleMute()
                     } label: {
-                        Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
+                        Image(systemName: live.muted ? "mic.slash.fill" : "mic.fill")
                             .font(.system(size: 20))
                             .frame(width: 58, height: 58)
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: Circle())
-                    .accessibilityLabel(muted ? "Unmute" : "Mute")
+                    .accessibilityLabel(live.muted ? "Unmute" : "Mute")
 
-                    Waveform(phase: phase, muted: muted)
+                    Waveform(live: live, mode: waveMode)
                         .frame(height: 58)
                         .frame(maxWidth: .infinity)
-                        .glassEffect(.regular.tint(Look.ember.opacity(0.85)), in: Capsule())
-                        .accessibilityLabel(statusText)
+                        .contentShape(Capsule())
+                        .glassEffect(.regular.tint(Look.ember.opacity(0.85)).interactive(live.canTapWave), in: Capsule())
+                        .onTapGesture { live.tapWave() }
+                        .accessibilityElement()
+                        .accessibilityLabel(waveLabel)
+                        .accessibilityAddTraits(live.canTapWave ? .isButton : [])
+                        .accessibilityAction { live.tapWave() }
 
                     Button {
-                        stopAll()
+                        live.end()
                         end()
                     } label: {
                         Image(systemName: "xmark")
@@ -62,92 +65,94 @@ struct LiveBar: View {
             .padding(.horizontal, 14)
         }
         .padding(.bottom, 4)
-        .task { await listen() }
-        .onChange(of: dictation.transcript) { _, t in
-            heard = t
-            lastChange = Date()
+        .task { await live.start() }
+        .onDisappear { live.end() }
+        .onChange(of: chat.selectedId) { _, id in
+            // Opening another chat (or a new one) ends Live in this one.
+            guard live.isActive, let current = live.conversationId, id != current else { return }
+            live.end()
+            end()
         }
-        .onChange(of: chat.finishCount) { _, n in
-            guard phase == .thinking, n >= waitingFor else { return }
-            speakReply()
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { live.becameActive() }
         }
-        .onDisappear { stopAll() }
+        .sensoryFeedback(.impact(weight: .light), trigger: live.muted)
+    }
+
+    private var caption: String {
+        if let problem = live.problem { return problem }
+        if !live.text.isEmpty { return live.text }
+        return statusText
     }
 
     private var statusText: String {
-        if muted { return "Muted" }
-        switch phase {
+        switch live.phase {
         case .starting: return "Starting Live"
-        case .listening: return "Listening"
+        case .reconnecting: return "Reconnecting"
+        case .paused: return "Paused. Tap the waveform to go on."
+        case .failed: return "Live stopped"
+        default: break
+        }
+        if live.muted { return "Muted" }
+        switch live.phase {
         case .thinking: return "Thinking"
         case .speaking: return "Speaking"
+        default: return "Listening"
         }
     }
 
-    private func listen() async {
-        guard !muted else { return }
-        heard = ""
-        if let p = await dictation.start() {
-            problem = p
-            return
-        }
-        problem = nil
-        phase = .listening
-        lastChange = Date()
-        // Send after a pause of about 1.4 s once something has been said.
-        while dictation.isRecording, phase == .listening {
-            try? await Task.sleep(for: .milliseconds(250))
-            if !heard.trimmed.isEmpty, Date().timeIntervalSince(lastChange) > 1.4 {
-                dictation.stop()
-                let text = heard
-                heard = ""
-                phase = .thinking
-                waitingFor = chat.finishCount + 1
-                await chat.send(text, attachments: [])
-                return
-            }
+    private var waveLabel: String {
+        switch live.phase {
+        case .speaking: return "Speaking. Tap to stop the reply."
+        case .thinking: return "Thinking. Tap to stop the reply."
+        default: return statusText
         }
     }
 
-    private func speakReply() {
-        guard let reply = chat.messages.last(where: { !$0.isUser }), !reply.content.isEmpty else {
-            Task { await listen() }
-            return
+    private var waveMode: Waveform.Mode {
+        switch live.phase {
+        case .thinking: return .thinking
+        case .speaking: return .speaking
+        case .listening, .hearing: return live.muted ? .idle : .listening
+        default: return .idle
         }
-        phase = .speaking
-        Speaker.shared.speak(reply.content, id: reply.id) {
-            Task { @MainActor in
-                if phase == .speaking { await listen() }
-            }
-        }
-    }
-
-    private func stopAll() {
-        dictation.stop()
-        Speaker.shared.stop()
-        if chat.live != nil, phase == .thinking { chat.stop() }
     }
 }
 
-/// Bars that breathe with the conversation: slow while listening, busy while thinking, tall while speaking.
+/// Bars that follow the conversation: your voice while listening, the reply's while speaking, a slow shimmer
+/// while thinking.
 private struct Waveform: View {
-    let phase: LiveBar.Phase
-    let muted: Bool
+    enum Mode { case idle, listening, thinking, speaking }
+    let live: LiveSession
+    let mode: Mode
+    private static let shape: [Double] = [0.42, 0.62, 0.8, 0.94, 1, 0.94, 0.8, 0.62, 0.42]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: mode == .idle)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
+            let level = live.level
             HStack(spacing: 4) {
-                ForEach(0..<9) { i in
-                    let speed = phase == .speaking ? 7.0 : phase == .thinking ? 4.0 : 2.2
-                    let amp = muted ? 0.08 : phase == .speaking ? 0.85 : phase == .thinking ? 0.45 : 0.3
-                    let h = 0.18 + amp * (0.5 + 0.5 * sin(t * speed + Double(i) * 0.8))
+                ForEach(0..<9, id: \.self) { i in
                     Capsule()
                         .fill(.white)
-                        .frame(width: 4, height: 34 * h)
+                        .frame(width: 4, height: 34 * height(i, t: t, level: level))
                 }
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private func height(_ i: Int, t: Double, level: Double) -> Double {
+        let x = Double(i)
+        switch mode {
+        case .idle:
+            return 0.12
+        case .thinking:
+            return 0.18 + 0.3 * (0.5 + 0.5 * sin(t * 4 + x * 0.8))
+        case .listening, .speaking:
+            let breath = 0.05 * (0.5 + 0.5 * sin(t * 2.2 + x * 0.8))
+            let wobble = 0.72 + 0.28 * sin(t * (mode == .speaking ? 11 : 8) + x * 1.7)
+            return min(1, 0.14 + breath + 0.86 * level * Self.shape[i] * wobble)
+        }
     }
 }
