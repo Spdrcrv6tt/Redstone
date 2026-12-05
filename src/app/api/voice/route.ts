@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
         async start(controller) {
           const line = (o: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(o)}\n`));
           try {
-            for await (const part of judgePause(conversationId, settings, heard, signal)) line(part);
+            for await (const part of judgePause(conversationId, settings, heard, b.interrupted === true, signal)) line(part);
           } catch (e) {
             if (!signal.aborted) line({ error: e instanceof Error ? e.message : String(e) });
           }

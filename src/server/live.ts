@@ -16,6 +16,8 @@ const TURN_FALLBACK =
   "[Live voice check, not from the user] The user's last message is live speech-to-text, and they have paused. Judge only whether they have finished their turn and expect your reply now. Answer DONE or WAIT.";
 const JUDGE_FALLBACK =
   "[Live voice check, not from the user] The user's last message is live speech-to-text and they have paused. On the first line write DONE if they have finished their turn, or WAIT if they are mid-thought. Then write a clean transcript of what they said.";
+const INTERRUPTED_FALLBACK =
+  "They started talking over your last reply and cut it off, so they may only be getting started: choose DONE once they've said what they want, not just that you should stop.";
 const CLEAN_FALLBACK =
   "[Live voice check, not from the user] The user's last message is raw speech-to-text. Rewrite it as a clean transcript and reply with only that.";
 
@@ -98,9 +100,11 @@ function doneProbability(top: { token: string; logprob: number }[], answer: stri
  * One pass for a pause: the first token is DONE or WAIT (its probability is the turn check), and the
  * clean transcript follows. Yields `{ p }` as soon as the first token arrives, then `{ text }`.
  */
-export async function* judgePause(conversationId: string | null, settings: TurnSettings, heard: string, signal?: AbortSignal) {
+export async function* judgePause(conversationId: string | null, settings: TurnSettings, heard: string, interrupted: boolean, signal?: AbortSignal) {
   const started = Date.now();
-  const body = await withPrefix(conversationId, settings, heard, liveText("live-judge.md", JUDGE_FALLBACK));
+  let instruction = liveText("live-judge.md", JUDGE_FALLBACK);
+  if (interrupted) instruction = `${instruction}\n\n${liveText("live-judge-interrupted.md", INTERRUPTED_FALLBACK)}`;
+  const body = await withPrefix(conversationId, settings, heard, instruction);
   body.options = { ...body.options, num_predict: Math.min(1200, Math.ceil(heard.length / 2) + 60), stop: [String.fromCharCode(10)] };
   let content = "";
   let sentP = false;

@@ -34,7 +34,7 @@ START_FRAMES = 3  # ~100 ms of speech starts an utterance
 RESUME_FRAMES = 3  # ~100 ms of speech after a pause means they kept talking
 PREROLL = 10  # ~320 ms kept from just before speech starts
 PAUSE_MS = 200  # silence before a pause is judged
-BARGE_MS = 300  # talking over the reply this long, with real words, interrupts it
+BARGE_MS = 200  # talking over the reply this long, with real words, interrupts it
 MAX_UTTERANCE_S = 120
 
 ASR_POOL = ThreadPoolExecutor(1, thread_name_prefix="asr")
@@ -99,6 +99,7 @@ class Session:
         self.barge_checks = 0
         self.barge_task: asyncio.Task | None = None
         self.asr_marks: list[tuple[int, str]] = []  # (frames, transcript) at each earlier pause
+        self.cut_in = False  # this utterance started by talking over a reply
 
     def drop_pending(self) -> None:
         if self.judge:
@@ -257,6 +258,7 @@ class Session:
                 return
             log(f"barge-in: {text!r}")
             r.cut_by = utt
+            self.cut_in = True
             await r.interrupt("barge")
             await self.set_state("hearing")
         finally:
@@ -282,7 +284,7 @@ class Session:
 
     async def judge_stream(self, heard: str, p_fut: asyncio.Future, text_fut: asyncio.Future) -> None:
         """One call to the chat model: chance they're done (first token), then the clean transcript."""
-        payload = {"action": "judge", "conversationId": self.conversation, "settings": self.settings, "heard": heard}
+        payload = {"action": "judge", "conversationId": self.conversation, "settings": self.settings, "heard": heard, "interrupted": self.cut_in}
         try:
             async with self.http.post(f"{API}/api/voice", json=payload, headers={"Authorization": self.auth}, timeout=aiohttp.ClientTimeout(total=20)) as r:
                 if r.status != 200:
@@ -414,6 +416,14 @@ class Reply:
                 parts.append(" ".join(ws[:keep]).rstrip(",;:") + "…")
         return " ".join(parts)
 
+    def heard_seconds(self) -> float:
+        done = sum(self.seconds.get(i, 0.0) for i in self.played)
+        current = [i for i in self.playing if i not in self.played]
+        if current:
+            i = max(current)
+            done += min(time.monotonic() - self.playing[i], self.seconds.get(i, 0.0))
+        return done
+
     def on_playing(self, seq: int) -> None:
         if seq in self.segments:
             self.playing[seq] = time.monotonic()
@@ -447,7 +457,7 @@ class Reply:
         await self.s.send({"t": "flush"})
         log(f"reply cut ({why}) after hearing: {self.heard()!r}")
         if self.turn_id:
-            if not self.heard() and why == "barge":
+            if why == "barge" and self.heard_seconds() < 1.0:
                 # Cut off before a word of the reply played: they weren't done. Take the message back
                 # and run it together with what they're saying now.
                 self.retract = True
