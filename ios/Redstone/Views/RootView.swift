@@ -73,6 +73,7 @@ struct DrawerShell<Main: View, Drawer: View>: View {
                 main()
                     .offset(x: (offset + width) * 0.18)
                     .allowsHitTesting(!isOpen)
+                    .accessibilityHidden(isOpen)
                 Color.black.opacity(0.35 * progress)
                     .ignoresSafeArea()
                     .allowsHitTesting(isOpen)
@@ -84,6 +85,9 @@ struct DrawerShell<Main: View, Drawer: View>: View {
                     .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 24, x: 6)
                     .offset(x: offset)
                     .ignoresSafeArea(edges: .vertical)
+                    // Off-screen, the drawer must not be reachable by VoiceOver (or anything else).
+                    .accessibilityHidden(!isOpen)
+                    .allowsHitTesting(isOpen)
             }
             .gesture(
                 DragGesture(minimumDistance: 12)
