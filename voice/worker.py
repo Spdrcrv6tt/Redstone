@@ -102,11 +102,11 @@ class Session:
         self.cut_in = False  # this utterance started by talking over a reply
 
     def drop_pending(self) -> None:
+        # A turn check already sent to the model is left to finish (it's one short line): cutting Ollama
+        # requests off mid-stream is the one thing that has wedged its queue here.
         if self.judge:
             self.judge.cancel()
             self.judge = None
-        if self.decision and self.decision.get("reader"):
-            self.decision["reader"].cancel()
         self.decision = None
 
     # ---- outbound ----
@@ -347,8 +347,6 @@ class Session:
                 self.judge = None
                 self.commit()
         except asyncio.CancelledError:
-            if reader:
-                reader.cancel()
             raise
         finally:
             if self.judge is me:
@@ -389,6 +387,7 @@ class Reply:
         self.user_message_id: str | None = None
         self.text = decision["text"]
         self.retract = False
+        self.generated = False  # the model has finished writing the reply
         self.stop = threading.Event()
         self.interrupted = False
         self.cut_by: list | None = None
@@ -462,11 +461,12 @@ class Reply:
                 # and run it together with what they're saying now.
                 self.retract = True
                 self.s.carry = self.text
-            try:
-                async with self.s.http.post(f"{API}/api/turns/{self.turn_id}/stop", headers={"Authorization": self.s.auth}) as r:
-                    await r.read()
-            except Exception as e:
-                log("stop failed:", e)
+            if not self.generated:
+                try:
+                    async with self.s.http.post(f"{API}/api/turns/{self.turn_id}/stop", headers={"Authorization": self.s.auth}) as r:
+                        await r.read()
+                except Exception as e:
+                    log("stop failed:", e)
         elif self.task:
             # Cut off before the reply even started: carry what they said into the next message.
             self.s.carry = self.decision["text"]
@@ -529,11 +529,26 @@ class Reply:
                 data = await r.json(content_type=None)
                 await s.send({"t": "error", "message": data.get("error", f"The reply failed ({r.status}).")})
                 return
-            async for line in r.content:
+            lines = r.content.__aiter__()
+            first = True
+            while True:
+                try:
+                    # If the model doesn't start within 25 s, say so rather than sit in "thinking".
+                    line = await (asyncio.wait_for(lines.__anext__(), 25) if first else lines.__anext__())
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    await s.send({"t": "error", "message": "The model isn't answering. Ollama may need a restart."})
+                    log("turn: no answer from the model in 25 s")
+                    return
                 if not line.strip():
                     continue
                 e = json.loads(line)
                 t = e.get("t")
+                if t not in ("turn", "status"):
+                    first = False
+                if t == "done":
+                    self.generated = True
                 if t == "turn":
                     self.turn_id = e.get("turnId")
                     self.message_id = (e.get("assistant") or {}).get("id")
