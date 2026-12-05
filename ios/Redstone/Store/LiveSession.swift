@@ -193,6 +193,7 @@ final class LiveSession {
         guard !ended, let request, let conversationId else { return }
         reconnectTask?.cancel()
         receiveTask?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
         let task = Self.urlSession.webSocketTask(with: request)
         task.maximumMessageSize = 16 << 20
         socket = task
@@ -398,7 +399,8 @@ final class LiveSession {
             guard !suspended else { return }
             suspended = true
             updateMic()
-            if phase == .speaking { wire.send(["t": "interrupt"]) }
+            // The reply can't be heard during a call: cut it, so the server doesn't wait for it to play.
+            if phase == .speaking || phase == .thinking { wire.send(["t": "interrupt"]) }
             if !muted, ready { wire.send(["t": "mute", "on": true]) }
             audio.pause()
             restartTask?.cancel()

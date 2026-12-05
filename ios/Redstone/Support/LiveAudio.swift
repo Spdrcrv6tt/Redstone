@@ -365,6 +365,10 @@ final class LiveAudio: @unchecked Sendable {
     }
 
     private func dropPlayback(untilNextSegment: Bool) {
+        if !untilNextSegment {
+            // A rebuild (new route, media reset) cut these short. Report them so the server doesn't wait on them.
+            for seq in ended.sorted() { wire.send(["t": "played", "seq": seq]) }
+        }
         generation += 1
         queued.removeAll()
         pending.removeAll()
