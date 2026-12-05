@@ -35,6 +35,10 @@ export function LoginForm() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!username || !password) {
+      setError("Enter your username and password.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -76,7 +80,7 @@ export function LoginForm() {
         <Field label="Password" required>
           <Input type="password" value={password} onChange={(_, d) => setPassword(d.value)} autoComplete="current-password" />
         </Field>
-        <Button appearance="primary" type="submit" disabled={busy || !username || !password} icon={busy ? <Spinner size="tiny" /> : undefined}>
+        <Button appearance="primary" type="submit" disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined}>
           Sign in
         </Button>
       </form>

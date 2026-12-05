@@ -24,11 +24,12 @@ private struct BlockView: View, Equatable {
     let streaming: Bool
 
     var body: some View {
+        // The block style must sit inside the theme: the modifier closest to the view wins.
         Markdown(text)
-            .markdownTheme(.redstone)
             .markdownBlockStyle(\.codeBlock) { config in
                 CodeBlockView(code: config.content, info: config.language, streaming: streaming)
             }
+            .markdownTheme(.redstone)
             .textSelection(.enabled)
     }
 }
@@ -44,7 +45,7 @@ enum MarkdownBlocks {
             let trimmed = line.drop { $0 == " " }
             if let f = fence {
                 current.append(line)
-                if trimmed.hasPrefix(f) && trimmed.drop { $0 == f.first }.allSatisfy({ $0 == " " }) { fence = nil }
+                if trimmed.hasPrefix(f) && trimmed.drop(while: { $0 == f.first }).allSatisfy({ $0 == " " }) { fence = nil }
                 continue
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {

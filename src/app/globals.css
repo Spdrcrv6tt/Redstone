@@ -7,21 +7,12 @@
   box-sizing: border-box;
 }
 
-html,
-body {
-  margin: 0;
-  height: 100%;
-  background: #fafafa;
-  font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-html[data-theme="dark"],
-html[data-theme="dark"] body {
-  background: #1c1c1c;
-}
-
-.app-root {
-  height: 100dvh;
+/* Tokens: every literal colour and font lives here. Fluent supplies the rest as CSS variables. */
+:root {
+  --rs-page: #fafafa;
+  --rs-ink: #1c1c1c;
+  --rs-font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
+  --rs-preview-bg: #fdfdfc;
   --rs-code-bg: #f6f6f5;
   --rs-code-head: #efefee;
   --rs-selection: rgba(196, 30, 34, 0.18);
@@ -36,7 +27,9 @@ html[data-theme="dark"] body {
   --tok-meta: #7b6f62;
   --tok-heading: #b3261e;
 }
-html[data-theme="dark"] .app-root {
+:root[data-theme="dark"] {
+  --rs-page: #1c1c1c;
+  --rs-ink: #f2f2f2;
   --rs-code-bg: #141414;
   --rs-code-head: #1f1f1f;
   --rs-selection: rgba(245, 85, 79, 0.28);
@@ -52,9 +45,34 @@ html[data-theme="dark"] .app-root {
   --tok-heading: #ff8a80;
 }
 
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--rs-page);
+  color: var(--rs-ink);
+  font-family: var(--rs-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-root {
+  height: 100dvh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Reveal row actions on hover; always visible on touch screens. */
 .rs-reveal {
-  opacity: 0;
+  opacity: 0.45;
   transition: opacity 120ms;
 }
 .rs-row:hover .rs-reveal,
@@ -96,6 +114,7 @@ html[data-theme="dark"] .app-root {
 .md h2,
 .md h3,
 .md h4 {
+  text-wrap: balance;
   line-height: 1.3;
   margin: 1.3em 0 0.5em;
   font-weight: 600;
@@ -130,9 +149,9 @@ html[data-theme="dark"] .app-root {
   color: var(--colorBrandForegroundLinkHover);
 }
 .md blockquote {
-  border-left: 3px solid var(--colorNeutralStroke1);
-  padding: 0 0 0 1em;
+  padding: 0 0 0 1.2em;
   color: var(--colorNeutralForeground2);
+  font-style: italic;
 }
 .md hr {
   border: none;
@@ -714,6 +733,7 @@ html[data-theme="dark"] .app-root {
   padding: 24px 0 10vh;
 }
 .empty-title {
+  text-wrap: balance;
   font-size: 28px;
   font-weight: 600;
   line-height: 1.25;
@@ -840,7 +860,7 @@ html[data-theme="dark"] .app-root {
 .panel-preview {
   flex: 1 1 auto;
   border: none;
-  background: #fff;
+  background: var(--rs-preview-bg);
   width: 100%;
 }
 .panel-empty {

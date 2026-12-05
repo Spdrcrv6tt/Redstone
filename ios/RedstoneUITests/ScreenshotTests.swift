@@ -30,7 +30,7 @@ final class ScreenshotTests: XCTestCase {
             snap("02-chat-list")
             codeChat.tap()
         }
-        _ = app.staticTexts["TypeScript"].waitForExistence(timeout: 5)
+        XCTAssertTrue(app.staticTexts["TypeScript"].waitForExistence(timeout: 5), "code blocks must render with their header")
         snap("03-code-reply")
 
         // Sources and citations.

@@ -183,7 +183,7 @@ struct AssistantBody: View {
                 Button { shareItem = ShareText(text: message.content) } label: { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel("Share")
             }
-            if isLast {
+            if isLast && !message.content.isEmpty {
                 Button { chat.regenerate() } label: { Image(systemName: "arrow.clockwise") }
                     .accessibilityLabel("Regenerate")
                     .disabled(chat.live != nil)
