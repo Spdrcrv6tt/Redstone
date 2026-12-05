@@ -138,6 +138,39 @@ final class ScreenshotTests: XCTestCase {
         XCUIDevice.shared.appearance = .light
         sleep(1)
 
+        // Redstone Code: the session list, a session at work (tools, the pinned to-do list, Stop), an edit's diff.
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            sleep(1)
+        }
+        let codeEntry = app.buttons["Code"]
+        XCTAssertTrue(codeEntry.waitForExistence(timeout: 5), "the drawer offers Code")
+        codeEntry.tap()
+        let codeSession = app.buttons["Fix CSV import on Windows line endings"]
+        XCTAssertTrue(codeSession.waitForExistence(timeout: 5), "the demo Code sessions are listed")
+        sleep(1)
+        snap("17-code-sessions")
+        codeSession.tap()
+        let editRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edited importer.ts'")).firstMatch
+        XCTAssertTrue(editRow.waitForExistence(timeout: 5), "tool rows render with their summary")
+        XCTAssertTrue(app.buttons["code.action"].waitForExistence(timeout: 3))
+        sleep(1)
+        snap("18-code-session")
+        if editRow.isHittable {
+            editRow.tap()
+            sleep(1)
+            snap("19-code-diff")
+        }
+        // Back to the chats for the rest of the tour.
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.waitForExistence(timeout: 3) { back.tap() }
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            let newChat = app.buttons["New chat"].firstMatch
+            if newChat.waitForExistence(timeout: 3) { newChat.tap() }
+            sleep(1)
+        }
+
         // Live, from a new chat: the composer's glass morphs into mute, the wave and end.
         // Opt-in (TEST_RUNNER_TOUR_LIVE=1 xcodebuild test ...): it asks for the microphone and speech
         // recognition, and on a Mac the run then lingered after the tests passed, so CI leaves it out.
@@ -157,11 +190,11 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
             sleep(2)
-            snap("17-live")
+            snap("20-live")
             let end = app.buttons["End Live"]
             if end.waitForExistence(timeout: 3) { end.tap() }
             sleep(1)
-            snap("18-after-live")
+            snap("21-after-live")
         }
     }
 }

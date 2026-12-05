@@ -5,6 +5,10 @@ import SwiftUI
 /// The container provides the navigation bar (a NavigationStack in the drawer, the split view's column on iPad).
 struct ConversationDrawer: View {
     @Bindable var chat: ChatStore
+    /// Chats or Redstone Code: the drawer switches the main area between them.
+    @Binding var section: AppSection
+    /// A Code session is working on the PC.
+    var codeRunning = false
     var openSettings: () -> Void
     var close: () -> Void
     @Environment(SettingsStore.self) private var settings
@@ -41,6 +45,9 @@ struct ConversationDrawer: View {
 
     var body: some View {
         List {
+            if query.isEmpty {
+                Section { codeRow }
+            }
             ForEach(groups, id: \.0) { group in
                 Section {
                     ForEach(group.1) { row($0) }
@@ -84,6 +91,7 @@ struct ConversationDrawer: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     chat.newChat()
+                    section = .chats
                     close()
                 } label: { Image(systemName: "square.and.pencil") }
                     .accessibilityLabel("New chat")
@@ -107,11 +115,45 @@ struct ConversationDrawer: View {
         }
     }
 
+    /// Redstone Code: sessions running on the PC.
+    private var codeRow: some View {
+        let selected = section == .code
+        return Button {
+            section = .code
+            close()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "terminal")
+                    .font(.body.weight(.medium))
+                    .frame(width: 22)
+                Text("Code")
+                    .font(.body.weight(selected ? .semibold : .medium))
+                Spacer(minLength: 0)
+                if codeRunning {
+                    ThinkingMark(size: 16).accessibilityLabel("A session is working")
+                }
+            }
+            .foregroundStyle(.primary)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowSeparator(.hidden)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(selected ? Look.bubble : .clear)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 1))
+        .accessibilityLabel("Code")
+        .accessibilityHint("Redstone Code sessions on your PC")
+    }
+
     private func row(_ c: ConversationMeta) -> some View {
-        let selected = c.id == chat.selectedId
+        let selected = section == .chats && c.id == chat.selectedId
         let pinned = c.pinned ?? false
         return Button {
             Task { await chat.open(c.id) }
+            section = .chats
             close()
         } label: {
             HStack(spacing: 10) {
