@@ -13,9 +13,9 @@ export function applyEvent(m: Message, ev: TurnEvent, now = Date.now()): Message
       return { ...m, content: m.content + ev.d, thinkingMs };
     }
     case "tool_start":
-      return { ...m, tools: [...(m.tools ?? []), { id: ev.id, name: ev.name, label: ev.label, status: "running" }] };
+      return { ...m, tools: [...(m.tools ?? []), { id: ev.id, name: ev.name, label: ev.label, status: "running", ...(ev.code !== undefined ? { code: ev.code } : {}) }] };
     case "tool_end": {
-      const done: Partial<ToolEvent> = { status: ev.ok ? "done" : "error", error: ev.error, sources: ev.sources, offset: ev.offset, images: ev.images };
+      const done: Partial<ToolEvent> = { status: ev.ok ? "done" : "error", error: ev.error, sources: ev.sources, offset: ev.offset, images: ev.images, ...(ev.run ? { run: ev.run } : {}) };
       const tools = m.tools ?? [];
       return {
         ...m,

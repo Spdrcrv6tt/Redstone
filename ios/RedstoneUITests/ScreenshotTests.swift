@@ -177,6 +177,26 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
         }
 
+        // run_python in a chat: the folded run opens to the script and what it printed.
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            let pythonChat = app.buttons["Two children, one a Tuesday boy"]
+            if pythonChat.waitForExistence(timeout: 3) {
+                pythonChat.tap()
+                let run = app.buttons["python.run"].firstMatch
+                XCTAssertTrue(run.waitForExistence(timeout: 5), "a Python run shows in the reply")
+                run.tap()
+                sleep(1)
+                snap("21-python-run")
+            }
+            if app.buttons["Chats"].waitForExistence(timeout: 5) {
+                app.buttons["Chats"].tap()
+                let newChat = app.buttons["New chat"].firstMatch
+                if newChat.waitForExistence(timeout: 3) { newChat.tap() }
+                sleep(1)
+            }
+        }
+
         // Live, from a new chat: the composer's glass morphs into mute, the wave and end.
         // Opt-in (TEST_RUNNER_TOUR_LIVE=1 xcodebuild test ...): it asks for the microphone and speech
         // recognition, and on a Mac the run then lingered after the tests passed, so CI leaves it out.

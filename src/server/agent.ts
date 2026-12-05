@@ -2,6 +2,7 @@ import "server-only";
 import { spokenVoice, voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
+import { formatRun, runPython } from "./runner";
 import { imageSearch, readPage, webSearch } from "./web";
 import type {
   ChatEvent,
@@ -59,6 +60,21 @@ const TOOL_DEFS = {
       },
     },
   },
+  run_python: {
+    type: "function",
+    function: {
+      name: "run_python",
+      description:
+        "Run a Python 3 script in an isolated sandbox and return what it prints. Use it to check anything where one slip would change the answer: arithmetic past a single step, counting, probability and combinatorics, dates, small logic puzzles, and what a piece of code prints. No internet, no access to the user's files, 10-second limit, and every call starts fresh, so put everything in one script. Standard library plus numpy and sympy. Only printed output comes back, so print every value you need.",
+      parameters: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "Complete Python 3 script to run." },
+        },
+        required: ["code"],
+      },
+    },
+  },
   generate_image: {
     type: "function",
     function: {
@@ -113,6 +129,15 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
     if (tools.includes("generate_image"))
       lines.push(
         "- generate_image: when asked to create an image, call it once with a rich, specific prompt. It renders after your reply, so describe in one or two sentences what you asked for and do not claim to see the result."
+      );
+    if (tools.includes("run_python"))
+      lines.push(
+        "",
+        "You can run Python with the run_python tool. Use it instead of working things out in your head when:",
+        "- the question asks what code prints or returns: run that exact code;",
+        "- the answer needs arithmetic beyond one simple step, counting, probability, or solving a small logic puzzle: compute it, or brute-force it when the space is small;",
+        "- you've worked something out by hand and a short script could check it.",
+        "If the result disagrees with your reasoning, figure out why before answering; usually the tool is right. Don't use it for conversation, opinions, or facts you'd have to look up."
       );
   }
   if (preSearch?.length) {
@@ -172,6 +197,7 @@ export function toolsFor(req: ChatRequest, model: ModelInfo): ToolName[] {
   const canTools = model.capabilities.includes("tools");
   const tools: ToolName[] = [];
   if (canTools && req.searchMode !== "off") tools.push("web_search", "read_page", "image_search");
+  if (canTools && req.pythonTool !== false) tools.push("run_python");
   if (canTools && req.imageTool) tools.push("generate_image");
   return tools;
 }
@@ -354,6 +380,25 @@ async function runTool(
       return images.length
         ? `Found ${images.length} images; they are shown to the user above your reply:\n${images.map((im, i) => `${i + 1}. ${im.title}`).join("\n")}`
         : "No images found.";
+    }
+    case "run_python": {
+      const code = typeof args.code === "string" ? args.code : "";
+      if (!code.trim()) throw new Error("run_python needs code.");
+      const firstLine = code.split("\n").find((l) => l.trim())?.trim() ?? "";
+      emit({ t: "tool_start", id, name, label: firstLine.slice(0, 120), code: code.slice(0, 60_000) });
+      let run;
+      try {
+        run = await runPython(code, signal);
+      } catch (e) {
+        if (signal.aborted) throw e;
+        // The turn goes on: the model reads the error and answers without the tool.
+        const message = (e as Error).message;
+        emit({ t: "tool_end", id, ok: false, error: message });
+        return `Error: ${message}`;
+      }
+      // A script that fails still ran: the exit code and timeout show as a badge, not as a failed tool.
+      emit({ t: "tool_end", id, ok: true, run });
+      return formatRun(run);
     }
     case "generate_image": {
       const prompt = str(args.prompt, 3000);

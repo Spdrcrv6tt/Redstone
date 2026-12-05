@@ -61,6 +61,19 @@ export interface ToolEvent {
   /** Citation number of the first source minus one. */
   offset?: number;
   images?: SearchImageResult[];
+  /** run_python: the script, and what it printed once it ran. */
+  code?: string;
+  run?: PythonRun;
+}
+
+/** One run_python result from the sandbox (stdout and stderr are each cut to 8 KB). */
+export interface PythonRun {
+  stdout: string;
+  stderr: string;
+  exit_code: number;
+  timed_out: boolean;
+  truncated: boolean;
+  ms: number;
 }
 
 export interface ImageJobSpec {
@@ -136,6 +149,8 @@ export interface ChatRequest {
   think?: ThinkLevel;
   searchMode: SearchMode;
   imageTool: boolean;
+  /** run_python, the sandboxed Python tool; on unless a client turns it off. */
+  pythonTool?: boolean;
   temperature?: number;
   numCtx?: number;
   systemPrompt?: string;
@@ -150,7 +165,8 @@ export type ChatEvent =
   | { t: "status"; text: string }
   | { t: "thinking"; d: string }
   | { t: "content"; d: string }
-  | { t: "tool_start"; id: string; name: string; label: string }
+  /** `code`: run_python's script, shown as soon as it starts. */
+  | { t: "tool_start"; id: string; name: string; label: string; code?: string }
   | {
       t: "tool_end";
       id: string;
@@ -159,6 +175,8 @@ export type ChatEvent =
       sources?: Source[];
       offset?: number;
       images?: SearchImageResult[];
+      /** run_python: what the sandbox gave back. */
+      run?: PythonRun;
     }
   | { t: "image_job"; id: string; spec: ImageJobSpec }
   | { t: "done"; stats: TurnStats }
@@ -190,6 +208,7 @@ export interface TurnSettings {
   think?: ThinkLevel;
   searchMode: SearchMode;
   imageTool: boolean;
+  pythonTool?: boolean;
   temperature?: number;
   numCtx?: number;
   systemPrompt?: string;

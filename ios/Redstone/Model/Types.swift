@@ -108,6 +108,25 @@ struct ToolEvent: Codable, Hashable, Identifiable, Sendable {
     var sources: [Source]?
     var offset: Int?
     var images: [SearchImageResult]?
+    /// run_python: the script, and what it printed once it ran.
+    var code: String?
+    var run: PythonRun?
+}
+
+/// One run_python result from the sandbox (stdout and stderr are each cut to 8 KB).
+struct PythonRun: Codable, Hashable, Sendable {
+    var stdout: String
+    var stderr: String
+    var exitCode: Int
+    var timedOut: Bool
+    var truncated: Bool
+    var ms: Double
+
+    enum CodingKeys: String, CodingKey {
+        case stdout, stderr, truncated, ms
+        case exitCode = "exit_code"
+        case timedOut = "timed_out"
+    }
 }
 
 struct ImageJobSpec: Codable, Hashable, Sendable {
@@ -222,6 +241,7 @@ struct SharedSettings: Codable, Hashable, Sendable {
     var think: [String: ThinkLevel]?
     var searchMode: String?
     var imageTool: Bool?
+    var pythonTool: Bool?
     var imageQuality: String?
     var imageAspect: String?
 }
@@ -232,6 +252,7 @@ struct TurnSettings: Codable, Sendable {
     var think: ThinkLevel?
     var searchMode: String
     var imageTool: Bool
+    var pythonTool: Bool = true
     var temperature: Double?
     var numCtx: Int?
     var systemPrompt: String?

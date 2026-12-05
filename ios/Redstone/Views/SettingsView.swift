@@ -58,6 +58,7 @@ struct SettingsView: View {
                         Text("Off").tag("off")
                     }
                     Toggle("Let the model create images", isOn: Binding(get: { settings.imageTool }, set: { settings.shared.imageTool = $0 }))
+                    Toggle("Let the model run Python", isOn: Binding(get: { settings.pythonTool }, set: { settings.shared.pythonTool = $0 }))
                 }
 
                 Section("App") {

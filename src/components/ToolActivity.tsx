@@ -4,6 +4,7 @@ import { memo, useState } from "react";
 import { Spinner } from "@fluentui/react-components";
 import {
   ChevronRightRegular,
+  CodeRegular,
   DocumentGlobeRegular,
   ErrorCircleRegular,
   GlobeSearchRegular,
@@ -79,12 +80,47 @@ function safePath(url: string): string {
   }
 }
 
+/** run_python: the script (from the moment it starts) and what it printed, open while it runs and folded after. */
+const PythonRow = memo(function PythonRow({ tool }: { tool: ToolEvent }) {
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const running = tool.status === "running";
+  const open = choice ?? running;
+  const run = tool.run;
+  const badge = run?.timed_out ? "timed out" : run && run.exit_code !== 0 ? `exit ${run.exit_code}` : null;
+  return (
+    <div className="tool">
+      <button className="tool-head" onClick={() => setChoice(!open)} aria-expanded={open}>
+        {running ? <Spinner size="extra-tiny" /> : tool.status === "error" ? <ErrorCircleRegular className="tool-err" /> : <CodeRegular />}
+        <span className="tool-text">{running ? "Running Python" : tool.status === "error" ? "Couldn't run Python" : "Ran Python"}</span>
+        {badge && <span className="py-badge">{badge}</span>}
+        {tool.status === "error" && <span className="tool-count tool-err">{tool.error}</span>}
+        <ChevronRightRegular className={open ? "chev open" : "chev"} />
+      </button>
+      {open && (
+        <div className="py-run">
+          {tool.code && <pre className="py-code">{tool.code}</pre>}
+          {run && (
+            <div className="py-out">
+              {run.stdout && <pre>{run.stdout}</pre>}
+              {run.stderr && <pre className="py-stderr">{run.stderr}</pre>}
+              {!run.stdout && !run.stderr && <span className="py-note">No output</span>}
+              <span className="py-note">
+                {[run.timed_out ? "Stopped at the 10 s limit" : `Exit code ${run.exit_code}`, run.truncated ? "output cut to 8 KB" : "", `${(run.ms / 1000).toFixed(1)} s`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export function ToolActivity({ tools }: { tools: ToolEvent[] }) {
   return (
     <div className="tools">
-      {tools.map((t) => (
-        <ToolRow key={t.id} tool={t} />
-      ))}
+      {tools.map((t) => (t.name === "run_python" ? <PythonRow key={t.id} tool={t} /> : <ToolRow key={t.id} tool={t} />))}
     </div>
   );
 }

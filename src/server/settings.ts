@@ -13,6 +13,7 @@ export function parseSettings(s: Record<string, unknown> | undefined): TurnSetti
     think: THINK.includes(s.think as ThinkLevel) ? (s.think as ThinkLevel) : undefined,
     searchMode: SEARCH.includes(s.searchMode as SearchMode) ? (s.searchMode as SearchMode) : "auto",
     imageTool: s.imageTool !== false,
+    pythonTool: s.pythonTool !== false,
     temperature: typeof s.temperature === "number" && s.temperature >= 0 && s.temperature <= 2 ? s.temperature : undefined,
     numCtx: typeof s.numCtx === "number" && s.numCtx >= 2048 && s.numCtx <= 1_048_576 ? Math.round(s.numCtx) : undefined,
     systemPrompt: str(s.systemPrompt, 20_000) || undefined,

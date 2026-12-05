@@ -19,6 +19,8 @@ export interface Settings {
   think: Record<string, ThinkLevel>;
   searchMode: SearchMode;
   imageTool: boolean;
+  /** run_python: the model can run Python in the sandbox to check its work. */
+  pythonTool: boolean;
   imageQuality: ImageQuality;
   imageAspect: ImageAspect;
   sendOnEnter: boolean;
@@ -35,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   think: {},
   searchMode: "auto",
   imageTool: true,
+  pythonTool: true,
   imageQuality: "photo",
   imageAspect: "square",
   sendOnEnter: true,

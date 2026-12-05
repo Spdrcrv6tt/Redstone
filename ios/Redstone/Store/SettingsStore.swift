@@ -61,6 +61,7 @@ final class SettingsStore {
         if let v = remote.think { s.think = v }
         if let v = remote.searchMode { s.searchMode = v }
         if let v = remote.imageTool { s.imageTool = v }
+        if let v = remote.pythonTool { s.pythonTool = v }
         if let v = remote.imageQuality { s.imageQuality = v }
         if let v = remote.imageAspect { s.imageAspect = v }
         return s
@@ -84,6 +85,7 @@ final class SettingsStore {
     var defaultModel: String { shared.defaultModel ?? Self.fallbackModel }
     var searchMode: String { shared.searchMode ?? "auto" }
     var imageTool: Bool { shared.imageTool ?? true }
+    var pythonTool: Bool { shared.pythonTool ?? true }
     var imageQuality: String { shared.imageQuality ?? "photo" }
     var imageAspect: String { shared.imageAspect ?? "square" }
 
@@ -104,6 +106,7 @@ final class SettingsStore {
             think: model.flatMap { think(for: $0) },
             searchMode: searchMode,
             imageTool: imageTool,
+            pythonTool: pythonTool,
             temperature: shared.temperature,
             numCtx: shared.numCtx,
             systemPrompt: shared.systemPrompt,

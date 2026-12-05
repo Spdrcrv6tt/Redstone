@@ -21,6 +21,7 @@ export interface SharedSettings {
   think: Record<string, unknown>;
   searchMode: string;
   imageTool: boolean;
+  pythonTool: boolean;
   imageQuality: string;
   imageAspect: string;
 }

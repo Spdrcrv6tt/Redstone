@@ -38,6 +38,16 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
             Source(title: "Ollama v0.40.21 release notes", url: "https://github.com/ollama/ollama/releases", snippet: "Adds Qwen4-35B-A3B."),
             Source(title: "Qwen4-35B-A3B model card", url: "https://huggingface.co/Qwen", snippet: "Mixture of experts, 3B active."),
         ]
+        let tuesday = """
+        from fractions import Fraction
+        from itertools import product
+
+        kids = list(product("BG", range(7)))  # sex and weekday, Tuesday = 2
+        pairs = [(a, b) for a in kids for b in kids]
+        with_tuesday_boy = [p for p in pairs if ("B", 2) in p]
+        both_boys = [p for p in with_tuesday_boy if p[0][0] == p[1][0] == "B"]
+        print(len(both_boys), len(with_tuesday_boy), Fraction(len(both_boys), len(with_tuesday_boy)))
+        """
         let chats: [(String, String, [Message])] = [
             ("c1", "Typed debounce with flush", [
                 Message(id: "m1", role: "user", content: "Write a typed debounce in TypeScript with cancel and flush.", createdAt: now - 60_000),
@@ -50,6 +60,16 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                 Message(id: "m4", role: "assistant", content: "**Ollama 0.40.21** came out today [1]. Its headline is support for **Qwen4-35B-A3B** [2], a mixture-of-experts model with about 3B active parameters.", createdAt: now - 3_590_000, model: "qwen4:35b-a3b-64k",
                         tools: [ToolEvent(id: "t1", name: "web_search", label: "newest Ollama release", status: "done", sources: sources, offset: 0)],
                         stats: TurnStats(promptTokens: 9169, tokensPerSecond: 120, firstTokenMs: 600, contextLength: 65536)),
+            ]),
+            ("c4", "Two children, one a Tuesday boy", [
+                Message(id: "m7", role: "user", content: "I have two children. At least one is a boy born on a Tuesday. What's the probability both are boys?", createdAt: now - 10_800_000),
+                Message(id: "m8", role: "assistant", content: "**13/27**, a little under one half.
+
+Of the 196 equally likely sex-and-weekday pairs, 27 include a Tuesday boy, and 13 of those are two boys. Knowing the day makes the boy more specific, which pulls the answer from 1/3 toward 1/2.", createdAt: now - 10_790_000, model: "qwen4:35b-a3b-64k",
+                        tools: [ToolEvent(id: "p1", name: "run_python", label: "from fractions import Fraction", status: "done", code: tuesday,
+                                          run: PythonRun(stdout: "13 27 13/27
+", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 140))],
+                        stats: TurnStats(promptTokens: 2210, tokensPerSecond: 96, firstTokenMs: 640, contextLength: 131072)),
             ]),
             ("c3", "Lighthouse at dusk", [
                 Message(id: "m5", role: "user", content: "A red brick lighthouse on a rocky coast at dusk, 35mm photo", createdAt: now - 86_400_000),

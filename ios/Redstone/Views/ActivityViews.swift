@@ -70,22 +70,32 @@ struct ThinkingView: View {
 
 /// Web searches, pages read and photos found during a reply, folded into one line ("Searched the web"),
 /// as the Claude app shows them; it opens to each search and its sources. Photos found stay in view.
+/// Python runs are shown on their own, each with its script and output.
 struct ToolActivityView: View {
     let tools: [ToolEvent]
     var openURL: (URL) -> Void
     @State private var open = false
 
-    private var running: Bool { tools.contains { $0.status == "running" } }
+    private var webTools: [ToolEvent] { tools.filter { $0.name != "run_python" } }
+    private var pythonRuns: [ToolEvent] { tools.filter { $0.name == "run_python" } }
+    private var running: Bool { webTools.contains { $0.status == "running" } }
 
     private var summary: String {
-        if let reading = tools.last(where: { $0.status == "running" && $0.name == "read_page" }) {
+        if let reading = webTools.last(where: { $0.status == "running" && $0.name == "read_page" }) {
             return "Reading " + (URL(string: reading.label)?.host() ?? "a page")
         }
-        if tools.allSatisfy({ $0.name == "image_search" }) { return running ? "Looking for photos" : "Looked for photos" }
+        if webTools.allSatisfy({ $0.name == "image_search" }) { return running ? "Looking for photos" : "Looked for photos" }
         return running ? "Searching the web" : "Searched the web"
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !webTools.isEmpty { webFold }
+            ForEach(pythonRuns) { PythonRunView(tool: $0) }
+        }
+    }
+
+    @ViewBuilder private var webFold: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
@@ -110,13 +120,115 @@ struct ToolActivityView: View {
 
             if open {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(tools) { ToolRow(tool: $0, openURL: openURL, showsImages: false) }
+                    ForEach(webTools) { ToolRow(tool: $0, openURL: openURL, showsImages: false) }
                 }
                 .padding(.leading, 4)
                 .transition(.opacity)
             }
-            ForEach(tools.filter { !($0.images ?? []).isEmpty }) { ToolImages(tool: $0, openURL: openURL) }
+            ForEach(webTools.filter { !($0.images ?? []).isEmpty }) { ToolImages(tool: $0, openURL: openURL) }
         }
+    }
+}
+
+/// run_python: the script (shown from the moment it starts) and what it printed. Open while it runs, folded
+/// once it's done; a badge marks a non-zero exit or the 10 s limit.
+struct PythonRunView: View {
+    let tool: ToolEvent
+    @State private var choice: Bool?
+    @State private var showAll = false
+
+    private var running: Bool { tool.status == "running" }
+    private var open: Bool { choice ?? running }
+    private var badge: String? {
+        guard let run = tool.run else { return nil }
+        if run.timedOut { return "timed out" }
+        return run.exitCode != 0 ? "exit \(run.exitCode)" : nil
+    }
+    private var title: String {
+        if running { return "Running Python" }
+        return tool.status == "error" ? "Couldn't run Python" : "Ran Python"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy) { choice = !open }
+            } label: {
+                HStack(spacing: 10) {
+                    if running {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: tool.status == "error" ? "exclamationmark.triangle" : "chevron.left.forwardslash.chevron.right")
+                    }
+                    Text(title)
+                    if let badge {
+                        Text(badge)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.red.opacity(0.12), in: Capsule())
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel([title, badge].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint(open ? "Hides the script and output" : "Shows the script and output")
+            .accessibilityIdentifier("python.run")
+
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let code = tool.code { block(code, background: Look.bubble) }
+                    if let run = tool.run {
+                        if !run.stdout.isEmpty { block(run.stdout, background: Color.primary.opacity(0.04)) }
+                        if !run.stderr.isEmpty { block(run.stderr, background: Color.red.opacity(0.06), color: .red) }
+                        Text(footer(run))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if tool.status == "error", let error = tool.error {
+                        Text(error).font(.footnote).foregroundStyle(.red)
+                    }
+                }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(Look.hairline).frame(width: 2) }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func block(_ text: String, background: Color, color: Color = .primary) -> some View {
+        let long = text.split(separator: "\n", omittingEmptySubsequences: false).count > 30
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(text.hasSuffix("\n") ? String(text.dropLast()) : text)
+                .font(.footnote.monospaced())
+                .foregroundStyle(color)
+                .lineLimit(showAll ? nil : 30)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            if long {
+                Button(showAll ? "Show less" : "Show all") { withAnimation(.snappy) { showAll.toggle() } }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func footer(_ run: PythonRun) -> String {
+        var parts = [run.timedOut ? "Stopped at the 10 s limit" : "Exit code \(run.exitCode)"]
+        if run.stdout.isEmpty && run.stderr.isEmpty { parts.append("no output") }
+        if run.truncated { parts.append("output cut to 8 KB") }
+        parts.append(String(format: "%.1f s", run.ms / 1000))
+        return parts.joined(separator: " · ")
     }
 }
 

@@ -1,0 +1,5 @@
+{
+  "name": "redstone-sandbox-runner",
+  "private": true,
+  "type": "module"
+}

@@ -73,6 +73,7 @@ export const useChat = create<ChatState>()((set, get) => {
       ...(think !== undefined && think !== null ? { think } : {}),
       searchMode: s.searchMode,
       imageTool: s.imageTool,
+      pythonTool: s.pythonTool !== false,
       ...(s.temperature !== null ? { temperature: s.temperature } : {}),
       ...(s.numCtx ? { numCtx: s.numCtx } : {}),
       systemPrompt: s.systemPrompt,

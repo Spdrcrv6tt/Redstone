@@ -13,6 +13,7 @@ const SHARED: (keyof Settings)[] = [
   "think",
   "searchMode",
   "imageTool",
+  "pythonTool",
   "imageQuality",
   "imageAspect",
 ];

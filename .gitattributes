@@ -1,0 +1,4 @@
+sandbox/redstone-run text eol=lf
+sandbox/*.sh text eol=lf
+sandbox/wsl.conf text eol=lf
+sandbox/*.py text eol=lf

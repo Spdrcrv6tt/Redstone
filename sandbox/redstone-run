@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs a Python script from stdin in a fresh bubblewrap sandbox (see README.md). fd 3 carries the seccomp filter
+# that keeps sockets to the families an empty network namespace covers (seccomp.py).
+exec timeout -s KILL 10 \
+  prlimit --as=1073741824 --cpu=10 --nproc=64 --fsize=10485760 --nofile=64 -- \
+  bwrap --unshare-all --die-with-parent --new-session \
+    --seccomp 3 \
+    --ro-bind /usr /usr \
+    --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --ro-bind /etc/alternatives /etc/alternatives \
+    --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
+    --proc /proc --dev /dev \
+    --size 67108864 --tmpfs /tmp --chdir /tmp \
+    --clearenv --setenv PATH /usr/bin --setenv HOME /tmp --setenv OPENBLAS_NUM_THREADS 1 \
+    -- /usr/bin/python3 -I - 3< /usr/local/lib/redstone/seccomp.bpf

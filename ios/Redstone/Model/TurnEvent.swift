@@ -6,8 +6,8 @@ enum TurnEvent: Decodable, Sendable {
     case status(String)
     case thinking(String)
     case content(String)
-    case toolStart(id: String, name: String, label: String)
-    case toolEnd(id: String, ok: Bool, error: String?, sources: [Source]?, offset: Int?, images: [SearchImageResult]?)
+    case toolStart(id: String, name: String, label: String, code: String?)
+    case toolEnd(id: String, ok: Bool, error: String?, sources: [Source]?, offset: Int?, images: [SearchImageResult]?, run: PythonRun?)
     case imageJob(id: String, spec: ImageJobSpec)
     case done(TurnStats)
     case debug(DebugInfo)
@@ -21,7 +21,7 @@ enum TurnEvent: Decodable, Sendable {
     case other
 
     private enum K: String, CodingKey {
-        case t, d, text, turnId, conversation, userMessage, assistant, id, name, label, ok, error, sources, offset, images, spec
+        case t, d, text, turnId, conversation, userMessage, assistant, id, name, label, ok, error, sources, offset, images, spec, code, run
         case stats, data, message, phase, step, total, url, width, height, seed, seconds
     }
 
@@ -38,7 +38,11 @@ enum TurnEvent: Decodable, Sendable {
         case "thinking": self = .thinking(try c.decode(String.self, forKey: .d))
         case "content": self = .content(try c.decode(String.self, forKey: .d))
         case "tool_start":
-            self = .toolStart(id: try c.decode(String.self, forKey: .id), name: try c.decode(String.self, forKey: .name), label: try c.decode(String.self, forKey: .label))
+            self = .toolStart(
+                id: try c.decode(String.self, forKey: .id),
+                name: try c.decode(String.self, forKey: .name),
+                label: try c.decode(String.self, forKey: .label),
+                code: try c.decodeIfPresent(String.self, forKey: .code))
         case "tool_end":
             self = .toolEnd(
                 id: try c.decode(String.self, forKey: .id),
@@ -46,7 +50,8 @@ enum TurnEvent: Decodable, Sendable {
                 error: try c.decodeIfPresent(String.self, forKey: .error),
                 sources: try c.decodeIfPresent([Source].self, forKey: .sources),
                 offset: try c.decodeIfPresent(Int.self, forKey: .offset),
-                images: try c.decodeIfPresent([SearchImageResult].self, forKey: .images))
+                images: try c.decodeIfPresent([SearchImageResult].self, forKey: .images),
+                run: try? c.decodeIfPresent(PythonRun.self, forKey: .run))
         case "image_job": self = .imageJob(id: try c.decode(String.self, forKey: .id), spec: try c.decode(ImageJobSpec.self, forKey: .spec))
         case "done": self = .done(try c.decode(TurnStats.self, forKey: .stats))
         case "debug": self = (try? c.decode(DebugInfo.self, forKey: .data)).map { .debug($0) } ?? .other
@@ -80,9 +85,9 @@ enum TurnReducer {
         case .content(let d):
             if m.thinking != nil, m.thinkingMs == nil, let start = m.thinkingStartedAt { m.thinkingMs = now - start }
             m.content += d
-        case let .toolStart(id, name, label):
-            m.tools = (m.tools ?? []) + [ToolEvent(id: id, name: name, label: label, status: "running")]
-        case let .toolEnd(id, ok, error, sources, offset, images):
+        case let .toolStart(id, name, label, code):
+            m.tools = (m.tools ?? []) + [ToolEvent(id: id, name: name, label: label, status: "running", code: code)]
+        case let .toolEnd(id, ok, error, sources, offset, images, run):
             var tools = m.tools ?? []
             if let i = tools.firstIndex(where: { $0.id == id }) {
                 tools[i].status = ok ? "done" : "error"
@@ -90,8 +95,9 @@ enum TurnReducer {
                 tools[i].sources = sources
                 tools[i].offset = offset
                 tools[i].images = images
+                if let run { tools[i].run = run }
             } else {
-                tools.append(ToolEvent(id: id, name: "tool", label: "", status: ok ? "done" : "error", error: error, sources: sources, offset: offset, images: images))
+                tools.append(ToolEvent(id: id, name: "tool", label: "", status: ok ? "done" : "error", error: error, sources: sources, offset: offset, images: images, run: run))
             }
             m.tools = tools
         case let .imageJob(id, spec):
