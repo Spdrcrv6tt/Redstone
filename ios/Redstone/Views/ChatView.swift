@@ -104,6 +104,7 @@ struct ChatScreen: View {
                 composer.reset()
             } label: { Image(systemName: "square.and.pencil") }
                 .accessibilityLabel("New chat")
+                .accessibilityIdentifier("toolbar.newChat")
             if chat.selectedId != nil {
                 Menu {
                     Button { exportText = MarkdownExport.text(title: chat.title, messages: chat.messages) } label: {

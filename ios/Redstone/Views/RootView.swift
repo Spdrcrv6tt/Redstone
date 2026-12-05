@@ -78,16 +78,18 @@ struct DrawerShell<Main: View, Drawer: View>: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(isOpen)
                     .onTapGesture { withAnimation(.smooth(duration: 0.3)) { isOpen = false } }
-                drawer()
-                    .frame(width: width)
-                    .background(Look.canvas)
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 28, topTrailingRadius: 28, style: .continuous))
-                    .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 24, x: 6)
-                    .offset(x: offset)
-                    .ignoresSafeArea(edges: .vertical)
-                    // Off-screen, the drawer must not be reachable by VoiceOver (or anything else).
-                    .accessibilityHidden(!isOpen)
-                    .allowsHitTesting(isOpen)
+                // Only in the tree while open or being dragged, so the closed drawer can't be reached
+                // by VoiceOver or UI tests and costs nothing.
+                if isOpen || drag != 0 {
+                    drawer()
+                        .frame(width: width)
+                        .background(Look.canvas)
+                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 28, topTrailingRadius: 28, style: .continuous))
+                        .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 24, x: 6)
+                        .offset(x: offset)
+                        .ignoresSafeArea(edges: .vertical)
+                        .transition(.move(edge: .leading))
+                }
             }
             .gesture(
                 DragGesture(minimumDistance: 12)

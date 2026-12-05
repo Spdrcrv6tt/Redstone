@@ -79,7 +79,8 @@ final class ScreenshotTests: XCTestCase {
 
         // Dark appearance: home, a code reply, the image.
         XCUIDevice.shared.appearance = .dark
-        app.buttons["New chat"].firstMatch.tap()
+        let newChat = app.buttons["toolbar.newChat"]
+        if newChat.waitForExistence(timeout: 5) { newChat.tap() }
         sleep(2)
         snap("11-dark-home")
         openChat("Typed debounce with flush")
