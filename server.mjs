@@ -168,7 +168,18 @@ async function upgrade(req, socket, head) {
   upstream.on("close", () => socket.destroy());
 }
 
-const server = createServer((req, res) => handle(req, res));
+// Marks requests made on this PC itself (not through the Cloudflare tunnel, which always adds Cf-Connecting-Ip), so
+// Redstone Code can be used locally without Cloudflare Access. Nobody else can set the header.
+function markLocal(req) {
+  delete req.headers["x-redstone-local"];
+  const ip = req.socket.remoteAddress ?? "";
+  if (/^(127\.|::1$|::ffff:127\.)/.test(ip) && !req.headers["cf-connecting-ip"] && !req.headers["cf-ray"]) req.headers["x-redstone-local"] = "1";
+}
+
+const server = createServer((req, res) => {
+  markLocal(req);
+  handle(req, res);
+});
 server.on("upgrade", (req, socket, head) => {
   upgrade(req, socket, head).catch(() => socket.destroy());
 });
