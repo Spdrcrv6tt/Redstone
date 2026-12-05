@@ -1,47 +1,44 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/auth/guard";
+import { type NextRequest } from "next/server";
+import { readFile } from "fs/promises";
+import path from "path";
+import { requireAuth } from "@/server/auth/guard";
+import { config } from "@/server/config";
 
-export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-const COMFYUI_URL =
-  process.env.COMFYUI_URL?.trim() || "http://127.0.0.1:8188";
+const OUTPUT_DIR = path.resolve(
+  /*turbopackIgnore: true*/ process.env.COMFYUI_OUTPUT_DIR?.trim() || "D:\\Downloads\\ComfyUI_windows_portable\\ComfyUI\\output"
+);
+const TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
+/** Serves a finished image from ComfyUI's output folder, so it stays viewable while ComfyUI is stopped. */
 export async function GET(req: NextRequest) {
   const denied = await requireAuth(req);
   if (denied) return denied;
 
-  const filename = req.nextUrl.searchParams.get("filename");
-  if (!filename || /[\\/]/.test(filename)) {
-    return new NextResponse("Invalid filename", { status: 400 });
+  const p = req.nextUrl.searchParams;
+  const filename = p.get("filename") ?? "";
+  const subfolder = p.get("subfolder") ?? "";
+  if (!/^[\w\-. ]+\.(png|jpe?g|webp)$/i.test(filename) || !/^[\w\-/]*$/.test(subfolder) || subfolder.includes("..")) {
+    return new Response("Invalid image reference", { status: 400 });
+  }
+  const headers = (type: string) => ({
+    "Content-Type": type,
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Content-Disposition": `inline; filename="${filename}"`,
+  });
+
+  const file = path.resolve(/*turbopackIgnore: true*/ OUTPUT_DIR, subfolder, filename);
+  if (file.startsWith(OUTPUT_DIR + path.sep)) {
+    const data = await readFile(/*turbopackIgnore: true*/ file).catch(() => null);
+    if (data) return new Response(new Uint8Array(data), { headers: headers(TYPES[path.extname(file).toLowerCase()] ?? "image/png") });
   }
 
-  const type = req.nextUrl.searchParams.get("type") || "output";
-  const subfolder = req.nextUrl.searchParams.get("subfolder") || "";
-
-  const viewUrl = new URL("/view", COMFYUI_URL);
-  viewUrl.searchParams.set("filename", filename);
-  viewUrl.searchParams.set("type", type);
-  if (subfolder) viewUrl.searchParams.set("subfolder", subfolder);
-
-  try {
-    const upstream = await fetch(viewUrl.toString());
-    if (!upstream.ok) {
-      return new NextResponse("ComfyUI fetch failed", { status: 502 });
-    }
-
-    const buffer = await upstream.arrayBuffer();
-    const contentType =
-      upstream.headers.get("content-type") || "image/png";
-
-    return new NextResponse(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type": contentType,
-        "Cache-Control": "public, max-age=86400, immutable",
-      },
-    });
-  } catch {
-    return new NextResponse("ComfyUI unreachable", { status: 502 });
-  }
+  // Fall back to ComfyUI itself (for a non-default output folder).
+  const view = new URL("/view", config.comfyUrl);
+  view.search = new URLSearchParams({ filename, subfolder, type: "output" }).toString();
+  const upstream = await fetch(view, { cache: "no-store" }).catch(() => null);
+  if (!upstream?.ok || !upstream.body) return new Response("Image not found", { status: 404 });
+  return new Response(upstream.body, { headers: headers(upstream.headers.get("content-type") ?? "image/png") });
 }

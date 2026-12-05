@@ -1,57 +1,33 @@
-import { NextRequest, NextResponse } from "next/server";
-import { verifyCredentials } from "@/lib/auth/credentials";
-import {
-  clearLoginFailures,
-  isLoginBlocked,
-  loginRateLimitKey,
-  recordLoginFailure,
-} from "@/lib/auth/login-rate-limit";
-import { getAuthSecret } from "@/lib/auth/secret";
-import {
-  SESSION_COOKIE,
-  createSessionToken,
-  sessionCookieOptions,
-} from "@/lib/auth/session";
+import { NextResponse, type NextRequest } from "next/server";
+import { clearFailures, clientKey, isLocked, recordFailure, verifyCredentials } from "@/server/auth/credentials";
+import { SESSION_COOKIE, createSessionToken, getAuthSecret, sessionCookieOptions } from "@/server/auth/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-  const rateKey = loginRateLimitKey(req);
-  if (isLoginBlocked(rateKey)) {
-    return NextResponse.json(
-      { error: "Too many failed attempts. Try again later." },
-      { status: 429 }
-    );
+  const key = clientKey(req);
+  if (isLocked(key)) {
+    return NextResponse.json({ error: "Too many failed attempts. Try again in 15 minutes." }, { status: 429 });
   }
 
-  let body: { username?: string; password?: string };
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-  }
-
-  const username = typeof body.username === "string" ? body.username : "";
-  const password = typeof body.password === "string" ? body.password : "";
+  const body = (await req.json().catch(() => null)) as { username?: unknown; password?: unknown } | null;
+  const username = typeof body?.username === "string" ? body.username.trim() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
 
   if (!verifyCredentials(username, password)) {
-    recordLoginFailure(rateKey);
-    return NextResponse.json({ error: "Invalid username or password" }, { status: 401 });
+    recordFailure(key);
+    return NextResponse.json({ error: "That username and password don't match." }, { status: 401 });
   }
+  clearFailures(key);
 
-  clearLoginFailures(rateKey);
+  const secret = getAuthSecret();
+  if (!secret) return NextResponse.json({ error: "Authentication is not configured on this server." }, { status: 503 });
 
-  let token: string;
-  try {
-    token = await createSessionToken(username, getAuthSecret());
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Authentication is not configured.";
-    return NextResponse.json({ error: message }, { status: 503 });
-  }
-
-  const res = NextResponse.json({ ok: true });
+  const token = await createSessionToken(username, secret);
+  // Native clients ask for the token itself and keep it in the Keychain; browsers get only the cookie.
+  const native = req.headers.get("x-redstone-client") === "ios";
+  const res = NextResponse.json(native ? { ok: true, token } : { ok: true });
   res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions());
   return res;
 }

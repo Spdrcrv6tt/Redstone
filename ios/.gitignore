@@ -1,0 +1,5 @@
+Redstone.xcodeproj/
+build/
+DerivedData/
+*.xcresult
+xcuserdata/

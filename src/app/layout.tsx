@@ -1,19 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { GeistSans } from "geist/font/sans";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Redstone",
-  description: "A modern frontend for your locally hosted Ollama LLM",
-  icons: {
-    icon: "/brand/mark.svg",
-    apple: "/brand/mark.png",
-  },
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: "default",
-    title: "Redstone",
-  },
+  description: "Private chat with the models on your own PC.",
+  icons: { icon: "/brand/mark.svg", apple: "/brand/mark.png" },
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Redstone" },
 };
 
 export const viewport: Viewport = {
@@ -21,21 +14,21 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#e9eef6" },
-    { media: "(prefers-color-scheme: dark)", color: "#0f1115" },
+    { media: "(prefers-color-scheme: light)", color: "#fafafa" },
+    { media: "(prefers-color-scheme: dark)", color: "#1c1c1c" },
   ],
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+/** Applies the saved theme before first paint so dark mode never flashes white. */
+const themeScript = `try{var s=JSON.parse(localStorage.getItem("redstone-settings-v2")||"{}").state||{};var t=s.theme||"system";if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t;document.documentElement.style.colorScheme=t}catch(e){}`;
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="light" className={`${GeistSans.variable} h-full`}>
-      <body className={`${GeistSans.className} h-full antialiased`}>
-        {children}
-      </body>
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body>{children}</body>
     </html>
   );
 }

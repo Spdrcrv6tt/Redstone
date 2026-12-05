@@ -1,82 +1,40 @@
-# Redstone 🔥
+# Redstone
 
-A hyper-modern web frontend for [Ollama](https://ollama.ai) — chat with your locally hosted LLMs from a polished, responsive interface.
+Private chat with the models on John's PC (Ollama), on the web at redstone.deoxylabs.com and as a native iOS app.
 
-## Features
+## What it does
 
-- **Streaming responses** — real-time token-by-token output from Ollama
-- **Multi-conversation** — persistent sidebar with full chat history
-- **Model selector** — switch between any locally available Ollama model on the fly
-- **Markdown rendering** — full GFM support with syntax-aware code blocks
-- **Settings panel** — configure Ollama host, temperature, and system prompt
-- **Keyboard shortcuts** — Enter to send, Shift+Enter for newline, Stop button mid-stream
-- **Dark-first UI** — built on Tailwind CSS with a zinc/orange design system
-- **Fully local** — zero data leaves your machine; talks directly to Ollama over localhost
+- Streams replies from any installed Ollama model, with the model's reasoning shown as it thinks.
+- Web search, page reading and photo search as tools the model calls itself (Brave Search), with numbered citations.
+- Image generation through the local ComfyUI (Z-Image base for photographs, turbo for speed), started on demand.
+- Coding: syntax-highlighted code blocks with file paths, a code panel (search, folding, versions of a file and the
+  changes between them, HTML preview), file and whole-folder attachments.
+- Chats live on the server (SQLite), so the browser and the iPhone share them. A reply keeps running on the server if
+  the page reloads or the phone locks; the client re-attaches and replays it. Only Stop ends a reply early.
 
-## Prerequisites
+## Layout
 
-- [Node.js](https://nodejs.org) 18+
-- [Ollama](https://ollama.ai) running locally (`ollama serve`)
+| Path | What |
+| --- | --- |
+| `src/server` | Server code: Ollama client, tool-calling loop (`agent.ts`), turns (`turns.ts`), storage (`store.ts`), ComfyUI (`comfy.ts`), web tools, auth |
+| `src/app/api` | Route handlers: `conversations`, `conversations/[id]/turns`, `turns/[id]`, `attachments`, `settings`, `models`, `image-proxy`, `comfy-output`, `auth`, `import` |
+| `src/components`, `src/lib` | Web client (Fluent UI v9) |
+| `ios` | SwiftUI app; `xcodegen generate` makes the Xcode project from `project.yml` |
 
-## Getting Started
+## Running
 
-```bash
-# 1. Install dependencies
+```powershell
 npm install
-
-# 2. Start the dev server
-npm run dev
+npm run build
+npm start            # port from PORT, default 3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Environment (`.env.production`, never committed): `REDSTONE_AUTH_SECRET` (32+ chars), `BRAVE_SEARCH_API_KEY`,
+optional `OLLAMA_API_KEY`, `REDSTONE_OLLAMA_URL` (default http://127.0.0.1:11434; a machine-wide `OLLAMA_HOST=0.0.0.0` is
+ignored), `REDSTONE_DATA_DIR` (default `D:\OLLAMA_HOST\redstone-data`), `COMFYUI_URL`, `COMFYUI_TASK`
+(scheduled task that starts ComfyUI, default "Redstone ComfyUI"), `COMFYUI_OUTPUT_DIR`.
 
-Make sure Ollama is running (`ollama serve`) and you have at least one model pulled:
+## API for native clients
 
-```bash
-ollama pull llama3.2
-```
-
-## Configuration
-
-All settings live in the **Settings** panel (gear icon in the sidebar):
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| Ollama Host | `http://localhost:11434` | Base URL of your Ollama instance |
-| Temperature | `0.7` | Sampling temperature (0 = precise, 2 = creative) |
-| System Prompt | _(empty)_ | Optional system message prepended to every conversation |
-
-Settings are persisted to `localStorage`.
-
-## Tech Stack
-
-| Layer | Choice |
-|-------|--------|
-| Framework | Next.js 16 (App Router) |
-| Language | TypeScript |
-| Styling | Tailwind CSS v4 |
-| State | Zustand (persisted) |
-| Markdown | react-markdown + remark-gfm |
-| Icons | lucide-react |
-| LLM | Ollama (local) |
-
-## Project Structure
-
-```
-src/
-├── app/          # Next.js app router pages and layout
-├── components/   # UI components (Sidebar, ChatView, MessageItem, …)
-├── hooks/        # useChat, useModels
-├── lib/          # Ollama client, Zustand store, utilities
-└── types/        # Shared TypeScript types
-```
-
-## Roadmap
-
-- [ ] Conversation search and filtering
-- [ ] Image/multimodal input (vision models)
-- [ ] Export conversations (Markdown / JSON)
-- [ ] Multiple system prompt presets
-- [ ] Syntax highlighting in code blocks
-- [ ] Keyboard command palette
-- [ ] Responsive / mobile layout
+`POST /api/auth/login` with header `X-Redstone-Client: ios` returns `{ token }`; send it as `Authorization: Bearer`.
+Turns stream NDJSON events (see `TurnEvent` in `src/lib/types.ts`); the server sends a blank line every 15 s.

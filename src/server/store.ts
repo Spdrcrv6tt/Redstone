@@ -1,0 +1,211 @@
+import "server-only";
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "fs";
+import { readFile, rm, writeFile } from "fs/promises";
+import path from "path";
+import type { Attachment, ConversationMeta, Message } from "@/lib/types";
+
+/**
+ * Server-side history (SQLite, built into Node 22). The web app and the iOS app read and write the
+ * same chats, so a conversation started on the phone continues in the browser and the reverse.
+ */
+export const DATA_DIR = path.resolve(/*turbopackIgnore: true*/ process.env.REDSTONE_DATA_DIR?.trim() || "D:\\OLLAMA_HOST\\redstone-data");
+const ATTACH_DIR = path.join(/*turbopackIgnore: true*/ DATA_DIR, "attachments");
+
+export interface SharedSettings {
+  displayName: string;
+  defaultModel: string;
+  systemPrompt: string;
+  temperature: number | null;
+  numCtx: number | null;
+  think: Record<string, unknown>;
+  searchMode: string;
+  imageTool: boolean;
+  imageQuality: string;
+  imageAspect: string;
+}
+
+function open(): DatabaseSync {
+  mkdirSync(ATTACH_DIR, { recursive: true });
+  const db = new DatabaseSync(path.join(/*turbopackIgnore: true*/ DATA_DIR, "redstone.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS conversations (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      pinned INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      body TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages(conversation_id, seq);
+    CREATE TABLE IF NOT EXISTS attachments (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT,
+      name TEXT NOT NULL,
+      mime TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      path TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL);
+  `);
+  return db;
+}
+
+// One connection per process, shared by every route bundle.
+const g = globalThis as unknown as { __redstoneDb?: DatabaseSync };
+export function db(): DatabaseSync {
+  return (g.__redstoneDb ??= open());
+}
+
+interface ConvRow {
+  id: string;
+  title: string;
+  model: string;
+  created_at: number;
+  updated_at: number;
+  pinned: number;
+  message_count: number;
+}
+
+const toMeta = (r: ConvRow): ConversationMeta => ({
+  id: r.id,
+  title: r.title,
+  model: r.model,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  messageCount: r.message_count,
+  pinned: !!r.pinned,
+});
+
+export function listConversations(): ConversationMeta[] {
+  const rows = db()
+    .prepare(
+      `SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+       FROM conversations c ORDER BY c.pinned DESC, c.updated_at DESC`
+    )
+    .all() as unknown as ConvRow[];
+  return rows.map(toMeta);
+}
+
+export function getConversation(id: string): ConversationMeta | null {
+  const row = db()
+    .prepare(`SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count FROM conversations c WHERE c.id = ?`)
+    .get(id) as unknown as ConvRow | undefined;
+  return row ? toMeta(row) : null;
+}
+
+export function createConversation(meta: { id: string; title: string; model: string; createdAt?: number; updatedAt?: number }): ConversationMeta {
+  const now = Date.now();
+  db()
+    .prepare(`INSERT INTO conversations (id, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
+    .run(meta.id, meta.title.slice(0, 200), meta.model, meta.createdAt ?? now, meta.updatedAt ?? now);
+  return getConversation(meta.id)!;
+}
+
+export function updateConversation(id: string, patch: { title?: string; model?: string; pinned?: boolean; touch?: boolean }): ConversationMeta | null {
+  const cur = getConversation(id);
+  if (!cur) return null;
+  db()
+    .prepare(`UPDATE conversations SET title = ?, model = ?, pinned = ?, updated_at = ? WHERE id = ?`)
+    .run(
+      (patch.title?.trim() || cur.title).slice(0, 200),
+      patch.model ?? cur.model,
+      patch.pinned === undefined ? (cur.pinned ? 1 : 0) : patch.pinned ? 1 : 0,
+      patch.touch ? Date.now() : cur.updatedAt,
+      id
+    );
+  return getConversation(id);
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  const files = db().prepare(`SELECT id FROM attachments WHERE conversation_id = ?`).all(id) as { id: string }[];
+  db().prepare(`DELETE FROM attachments WHERE conversation_id = ?`).run(id);
+  db().prepare(`DELETE FROM conversations WHERE id = ?`).run(id);
+  await Promise.all(files.map((f) => rm(attachmentPath(f.id), { force: true })));
+}
+
+export function getMessages(conversationId: string): Message[] {
+  const rows = db().prepare(`SELECT body FROM messages WHERE conversation_id = ? ORDER BY seq`).all(conversationId) as { body: string }[];
+  return rows.map((r) => JSON.parse(r.body) as Message);
+}
+
+/** Insert or replace one message, keeping its position (new messages go to the end). */
+export function saveMessage(conversationId: string, message: Message, touch = true): void {
+  const d = db();
+  const existing = d.prepare(`SELECT seq FROM messages WHERE id = ?`).get(message.id) as { seq: number } | undefined;
+  const seq =
+    existing?.seq ??
+    ((d.prepare(`SELECT COALESCE(MAX(seq), 0) AS s FROM messages WHERE conversation_id = ?`).get(conversationId) as { s: number }).s + 1);
+  d.prepare(`INSERT OR REPLACE INTO messages (id, conversation_id, seq, body) VALUES (?, ?, ?, ?)`).run(
+    message.id,
+    conversationId,
+    seq,
+    JSON.stringify(message)
+  );
+  if (touch) d.prepare(`UPDATE conversations SET updated_at = ? WHERE id = ?`).run(Date.now(), conversationId);
+}
+
+/** Remove every message after (and optionally including) the given one. */
+export function truncateAfter(conversationId: string, messageId: string, inclusive: boolean): void {
+  const row = db().prepare(`SELECT seq FROM messages WHERE id = ? AND conversation_id = ?`).get(messageId, conversationId) as { seq: number } | undefined;
+  if (!row) return;
+  db()
+    .prepare(`DELETE FROM messages WHERE conversation_id = ? AND seq ${inclusive ? ">=" : ">"} ?`)
+    .run(conversationId, row.seq);
+}
+
+/* ---------- Attachments: metadata in SQLite, bytes on disk ---------- */
+
+export function attachmentPath(id: string): string {
+  if (!/^[\w-]{8,64}$/.test(id)) throw new Error("Bad attachment id");
+  return path.join(/*turbopackIgnore: true*/ ATTACH_DIR, id);
+}
+
+export async function saveAttachment(a: Attachment, data: Buffer, conversationId?: string): Promise<void> {
+  await writeFile(attachmentPath(a.id), data);
+  db()
+    .prepare(`INSERT OR REPLACE INTO attachments (id, conversation_id, name, mime, size, kind, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(a.id, conversationId ?? null, a.name, a.mimeType, a.size, a.kind, a.path ?? null, Date.now());
+}
+
+export function getAttachment(id: string): (Attachment & { conversationId: string | null }) | null {
+  const r = db().prepare(`SELECT * FROM attachments WHERE id = ?`).get(id) as
+    | { id: string; conversation_id: string | null; name: string; mime: string; size: number; kind: string; path: string | null }
+    | undefined;
+  return r
+    ? { id: r.id, conversationId: r.conversation_id, name: r.name, mimeType: r.mime, size: r.size, kind: r.kind as Attachment["kind"], ...(r.path ? { path: r.path } : {}) }
+    : null;
+}
+
+export function claimAttachments(ids: string[], conversationId: string): void {
+  const stmt = db().prepare(`UPDATE attachments SET conversation_id = ? WHERE id = ? AND conversation_id IS NULL`);
+  for (const id of ids) stmt.run(conversationId, id);
+}
+
+export async function readAttachment(id: string): Promise<Buffer | null> {
+  return readFile(attachmentPath(id)).catch(() => null);
+}
+
+/* ---------- Settings shared by the web and iOS apps ---------- */
+
+export function getSettings(): Partial<SharedSettings> {
+  const r = db().prepare(`SELECT body FROM settings WHERE id = 1`).get() as { body: string } | undefined;
+  return r ? (JSON.parse(r.body) as Partial<SharedSettings>) : {};
+}
+
+export function saveSettings(patch: Partial<SharedSettings>): Partial<SharedSettings> {
+  const next = { ...getSettings(), ...patch };
+  db().prepare(`INSERT OR REPLACE INTO settings (id, body) VALUES (1, ?)`).run(JSON.stringify(next));
+  return next;
+}

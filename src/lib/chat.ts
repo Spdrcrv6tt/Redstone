@@ -1,0 +1,346 @@
+"use client";
+
+import { create } from "zustand";
+import { api, openTurnStream, readNdjson, type ConversationSummary } from "./api";
+import { migrateFromV1 } from "./migrate";
+import { startSettingsSync } from "./settings-sync";
+import { useSettings } from "./settings";
+import { applyEvent } from "./reduce";
+import type { PendingAttachment } from "./attachments";
+import type { DebugInfo, Message, ModelInfo, TurnAction, TurnEvent, TurnSettings } from "./types";
+
+/** The reply being written. Kept apart from `messages` so tokens only re-render this one view. */
+export interface LiveTurn {
+  turnId: string;
+  conversationId: string;
+  message: Message;
+}
+
+interface ChatState {
+  ready: boolean;
+  metas: ConversationSummary[];
+  activeId: string | null;
+  messages: Message[];
+  loadingConversation: boolean;
+  draftModel: string | null;
+  live: LiveTurn | null;
+  error: string | null;
+  models: ModelInfo[];
+  modelsError: string | null;
+  loadedModels: string[];
+  debug: Record<string, DebugInfo>;
+  /** Bumped when the user sends, so the thread scrolls to the bottom. */
+  sendTick: number;
+
+  init: () => Promise<void>;
+  refreshModels: () => Promise<void>;
+  refreshList: () => Promise<void>;
+  newChat: () => void;
+  open: (id: string) => Promise<void>;
+  setModel: (model: string) => void;
+  send: (text: string, attachments: PendingAttachment[]) => Promise<void>;
+  stop: () => void;
+  regenerate: () => Promise<void>;
+  editAndResend: (messageId: string, text: string) => Promise<void>;
+  continueReply: () => Promise<void>;
+  createImage: (prompt: string) => Promise<void>;
+  retryImage: (messageId: string, imageId: string) => void;
+  rename: (id: string, title: string) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  removeAll: () => Promise<void>;
+  clearError: () => void;
+}
+
+const uid = () => crypto.randomUUID();
+
+/** Reader for the stream currently shown. Dropping it detaches the view; the server keeps the turn running. */
+let viewing: AbortController | null = null;
+
+export const useChat = create<ChatState>()((set, get) => {
+  function currentModel(): string {
+    const { activeId, metas, draftModel, models } = get();
+    const wanted = metas.find((m) => m.id === activeId)?.model || draftModel || useSettings.getState().defaultModel;
+    if (!models.length || models.some((m) => m.name === wanted)) return wanted;
+    return (models.find((m) => m.capabilities.includes("tools")) ?? models[0]).name;
+  }
+
+  function settingsFor(model: string): TurnSettings {
+    const s = useSettings.getState();
+    const info = get().models.find((m) => m.name === model);
+    const think = info?.thinkLevels.length ? (s.think[model] ?? info.thinkDefault ?? undefined) : undefined;
+    return {
+      model,
+      ...(think !== undefined && think !== null ? { think } : {}),
+      searchMode: s.searchMode,
+      imageTool: s.imageTool,
+      ...(s.temperature !== null ? { temperature: s.temperature } : {}),
+      ...(s.numCtx ? { numCtx: s.numCtx } : {}),
+      systemPrompt: s.systemPrompt,
+      displayName: s.displayName,
+      debug: s.debug,
+    };
+  }
+
+  async function reloadMessages(conversationId: string) {
+    if (get().activeId !== conversationId) return;
+    const data = await api.conversation(conversationId).catch(() => null);
+    if (!data || get().activeId !== conversationId) return;
+    const liveId = get().live?.message.id;
+    set({ messages: data.messages.filter((m) => m.id !== liveId) });
+  }
+
+  function upsertMeta(meta: ConversationSummary) {
+    const metas = [meta, ...get().metas.filter((m) => m.id !== meta.id)].sort(
+      (a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt
+    );
+    set({ metas });
+  }
+
+  /**
+   * Read a turn stream into the live view. Events are batched to one store update per frame.
+   * If the connection drops mid-turn, re-attach and continue from the last event seen.
+   */
+  async function consume(res: Response, conversationId: string, startIndex: number) {
+    let index = startIndex;
+    let turnId = get().live?.turnId ?? "";
+    let queue: TurnEvent[] = [];
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const live = get().live;
+      if (!live || !queue.length) return;
+      let m = live.message;
+      for (const e of queue) m = applyEvent(m, e);
+      queue = [];
+      set({ live: { ...live, message: m } });
+    };
+    const ac = viewing;
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      let ended = false;
+      try {
+        for await (const ev of readNdjson<TurnEvent>(res)) {
+          if (ac?.signal.aborted) return;
+          index++;
+          if (ev.t === "turn") {
+            turnId = ev.turnId;
+            upsertMeta({ ...ev.conversation, activeTurn: ev.turnId });
+            if (get().activeId === null || get().activeId === conversationId) set({ activeId: conversationId });
+            set({ live: { turnId: ev.turnId, conversationId, message: ev.assistant } });
+            void reloadMessages(conversationId);
+            continue;
+          }
+          if (ev.t === "debug") {
+            set({ debug: { ...get().debug, [get().live?.message.id ?? ""]: ev.data } });
+            continue;
+          }
+          if (ev.t === "turn_end") {
+            if (frame) cancelAnimationFrame(frame);
+            queue = [];
+            ended = true;
+            break;
+          }
+          queue.push(ev);
+          if (!frame) frame = requestAnimationFrame(flush);
+        }
+      } catch {
+        /* connection dropped: fall through to re-attach */
+      }
+      if (frame) {
+        cancelAnimationFrame(frame);
+        flush();
+      }
+      if (ended || ac?.signal.aborted) break;
+      if (!turnId) break;
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      try {
+        res = await openTurnStream(`/api/turns/${turnId}?from=${index}`, { signal: ac?.signal });
+      } catch {
+        break;
+      }
+    }
+
+    if (ac?.signal.aborted) return;
+    set({ live: null });
+    upsertMeta({ ...(get().metas.find((m) => m.id === conversationId) ?? ({} as ConversationSummary)), activeTurn: null, updatedAt: Date.now() });
+    await reloadMessages(conversationId);
+    void api.models().then((d) => set({ loadedModels: d.loaded })).catch(() => undefined);
+  }
+
+  async function startTurn(conversationId: string, action: TurnAction, model = currentModel()) {
+    viewing?.abort();
+    viewing = new AbortController();
+    set({ error: null, sendTick: get().sendTick + 1 });
+    try {
+      const res = await openTurnStream(`/api/conversations/${conversationId}/turns`, {
+        method: "POST",
+        body: JSON.stringify({ ...action, settings: settingsFor(model) }),
+        signal: viewing.signal,
+      });
+      await consume(res, conversationId, 0);
+    } catch (e) {
+      if (!viewing?.signal.aborted) set({ error: e instanceof Error ? e.message : String(e), live: null });
+    }
+  }
+
+  return {
+    ready: false,
+    metas: [],
+    activeId: null,
+    messages: [],
+    loadingConversation: false,
+    draftModel: null,
+    live: null,
+    error: null,
+    models: [],
+    modelsError: null,
+    loadedModels: [],
+    debug: {},
+    sendTick: 0,
+
+    async init() {
+      if (get().ready) return;
+      await startSettingsSync();
+      await migrateFromV1().catch(() => 0);
+      await Promise.all([get().refreshList(), get().refreshModels()]);
+      set({ ready: true });
+    },
+
+    async refreshModels() {
+      try {
+        const data = await api.models();
+        set({ models: data.models, loadedModels: data.loaded, modelsError: null });
+      } catch (e) {
+        set({ modelsError: e instanceof Error ? e.message : String(e) });
+      }
+    },
+
+    async refreshList() {
+      const { conversations } = await api.conversations().catch(() => ({ conversations: [] as ConversationSummary[] }));
+      set({ metas: conversations });
+    },
+
+    newChat() {
+      viewing?.abort();
+      viewing = null;
+      set({ activeId: null, messages: [], draftModel: null, live: null, error: null });
+    },
+
+    async open(id) {
+      if (get().activeId === id && !get().loadingConversation) return;
+      viewing?.abort();
+      viewing = null;
+      set({ activeId: id, messages: [], live: null, loadingConversation: true, draftModel: null, error: null });
+      try {
+        const data = await api.conversation(id);
+        if (get().activeId !== id) return;
+        set({ messages: data.messages, loadingConversation: false });
+        if (data.activeTurn) {
+          // A reply is still being written (maybe started on the phone): attach and replay it.
+          viewing = new AbortController();
+          const res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: viewing.signal });
+          void consume(res, id, 0);
+        }
+      } catch (e) {
+        if (get().activeId === id) set({ loadingConversation: false, error: e instanceof Error ? e.message : String(e) });
+      }
+    },
+
+    setModel(model) {
+      const { activeId, metas } = get();
+      if (!activeId) {
+        set({ draftModel: model });
+        return;
+      }
+      set({ metas: metas.map((m) => (m.id === activeId ? { ...m, model } : m)) });
+      void api.patchConversation(activeId, { model }).catch(() => undefined);
+    },
+
+    async send(text, attachments) {
+      if (get().live) return;
+      const trimmed = text.trim();
+      if (!trimmed && !attachments.length) return;
+      const conversationId = get().activeId ?? uid();
+      // Show the message right away; the server's copy replaces it when the turn starts.
+      const optimistic: Message = {
+        id: `pending-${uid()}`,
+        role: "user",
+        content: trimmed,
+        createdAt: Date.now(),
+        attachments: attachments.map((a) => a.meta),
+      };
+      set({ messages: [...get().messages, optimistic] });
+      try {
+        const ids = await Promise.all(
+          attachments.map(async (a) => (await api.upload({ ...a.meta, path: a.meta.path, data: a.data })).attachment.id)
+        );
+        await startTurn(conversationId, { action: "send", content: trimmed, attachmentIds: ids });
+      } catch (e) {
+        set({ error: e instanceof Error ? e.message : String(e), messages: get().messages.filter((m) => m.id !== optimistic.id) });
+      }
+    },
+
+    stop() {
+      const live = get().live;
+      if (live) void api.stopTurn(live.turnId).catch(() => undefined);
+    },
+
+    async regenerate() {
+      const { activeId, live } = get();
+      if (!activeId || live) return;
+      await startTurn(activeId, { action: "regenerate" });
+    },
+
+    async editAndResend(messageId, text) {
+      const { activeId, live, messages } = get();
+      if (!activeId || live) return;
+      const idx = messages.findIndex((m) => m.id === messageId);
+      if (idx >= 0) set({ messages: [...messages.slice(0, idx), { ...messages[idx], content: text.trim() }] });
+      await startTurn(activeId, { action: "edit", messageId, content: text });
+    },
+
+    async continueReply() {
+      await get().send("Continue exactly where you stopped. Don't repeat what you already wrote.", []);
+    },
+
+    async createImage(prompt) {
+      const trimmed = prompt.trim();
+      if (!trimmed || get().live) return;
+      const s = useSettings.getState();
+      const conversationId = get().activeId ?? uid();
+      await startTurn(conversationId, { action: "image", prompt: trimmed, quality: s.imageQuality, aspect: s.imageAspect });
+    },
+
+    retryImage(messageId, imageId) {
+      const { activeId, live } = get();
+      if (activeId && !live) void startTurn(activeId, { action: "retry_image", messageId, imageId });
+    },
+
+    async rename(id, title) {
+      set({ metas: get().metas.map((m) => (m.id === id ? { ...m, title: title.trim() || m.title } : m)) });
+      await api.patchConversation(id, { title }).catch(() => undefined);
+    },
+
+    async remove(id) {
+      if (get().activeId === id) get().newChat();
+      set({ metas: get().metas.filter((m) => m.id !== id) });
+      await api.deleteConversation(id).catch(() => undefined);
+    },
+
+    async removeAll() {
+      get().newChat();
+      const ids = get().metas.map((m) => m.id);
+      set({ metas: [] });
+      for (const id of ids) await api.deleteConversation(id).catch(() => undefined);
+    },
+
+    clearError: () => set({ error: null }),
+  };
+});
+
+export function useCurrentModel(): ModelInfo | undefined {
+  const defaultModel = useSettings((s) => s.defaultModel);
+  const wanted = useChat((s) => s.metas.find((m) => m.id === s.activeId)?.model || s.draftModel || defaultModel);
+  const models = useChat((s) => s.models);
+  return models.find((m) => m.name === wanted) ?? models.find((m) => m.capabilities.includes("tools")) ?? models[0];
+}

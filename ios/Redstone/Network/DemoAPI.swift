@@ -1,0 +1,143 @@
+import Foundation
+import UIKit
+
+/// Canned data for UI tests, screenshots and previews (launch with `-demo`). Nothing leaves the device.
+final class DemoAPI: RedstoneAPI, @unchecked Sendable {
+    let baseURL = URL(string: "https://demo.redstone.local")!
+    private var store: [String: (ConversationMeta, [Message])] = [:]
+    private let lock = NSLock()
+
+    init() {
+        let now = Date().timeIntervalSince1970 * 1000
+        let code = """
+        Here's a small, typed debounce with `cancel()` and `flush()`:
+
+        ```ts src/lib/debounce.ts
+        export function debounce<T extends (...args: any[]) => void>(fn: T, waitMs = 300) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let pending: Parameters<T> | undefined;
+          const run = () => {
+            timer = undefined;
+            if (pending) fn(...pending);
+            pending = undefined;
+          };
+          const debounced = (...args: Parameters<T>) => {
+            pending = args;
+            if (timer !== undefined) clearTimeout(timer);
+            timer = setTimeout(run, waitMs);
+          };
+          debounced.cancel = () => { if (timer) clearTimeout(timer); timer = undefined; pending = undefined; };
+          debounced.flush = () => { if (timer) { clearTimeout(timer); run(); } };
+          return debounced;
+        }
+        ```
+
+        `flush()` runs the pending call right away, which is handy before a page unloads.
+        """
+        let sources = [
+            Source(title: "Ollama v0.40.21 release notes", url: "https://github.com/ollama/ollama/releases", snippet: "Adds Qwen4-35B-A3B."),
+            Source(title: "Qwen4-35B-A3B model card", url: "https://huggingface.co/Qwen", snippet: "Mixture of experts, 3B active."),
+        ]
+        let chats: [(String, String, [Message])] = [
+            ("c1", "Typed debounce with flush", [
+                Message(id: "m1", role: "user", content: "Write a typed debounce in TypeScript with cancel and flush.", createdAt: now - 60_000),
+                Message(id: "m2", role: "assistant", content: code, createdAt: now - 55_000, model: "qwen4:35b-a3b-64k",
+                        thinking: "They want cancel and flush. Keep the pending args so flush can run them.", thinkingMs: 4200,
+                        stats: TurnStats(promptTokens: 1066, outputTokens: 412, tokensPerSecond: 138, firstTokenMs: 700, contextLength: 65536)),
+            ]),
+            ("c2", "What's new in Ollama", [
+                Message(id: "m3", role: "user", content: "What's the newest Ollama release?", createdAt: now - 3_600_000),
+                Message(id: "m4", role: "assistant", content: "**Ollama 0.40.21** came out today [1]. Its headline is support for **Qwen4-35B-A3B** [2], a mixture-of-experts model with about 3B active parameters.", createdAt: now - 3_590_000, model: "qwen4:35b-a3b-64k",
+                        tools: [ToolEvent(id: "t1", name: "web_search", label: "newest Ollama release", status: "done", sources: sources, offset: 0)],
+                        stats: TurnStats(promptTokens: 9169, tokensPerSecond: 120, firstTokenMs: 600, contextLength: 65536)),
+            ]),
+            ("c3", "Lighthouse at dusk", [
+                Message(id: "m5", role: "user", content: "A red brick lighthouse on a rocky coast at dusk, 35mm photo", createdAt: now - 86_400_000),
+                Message(id: "m6", role: "assistant", content: "", createdAt: now - 86_390_000, model: "Z-Image",
+                        images: [GeneratedImage(id: "g1", spec: ImageJobSpec(prompt: "A red brick lighthouse on a rocky coast at dusk, 35mm photo", aspect: "landscape", quality: "photo"), status: "done", url: "/demo/lighthouse.png", width: 1728, height: 1344, seed: 42, seconds: 96)]),
+            ]),
+        ]
+        for (i, c) in chats.enumerated() {
+            let meta = ConversationMeta(id: c.0, title: c.1, model: "qwen4:35b-a3b-64k", createdAt: now - Double(i) * 3_600_000, updatedAt: now - Double(i) * 3_600_000, messageCount: c.2.count)
+            store[c.0] = (meta, c.2)
+        }
+    }
+
+    func models() async throws -> (models: [ModelInfo], loaded: [String]) {
+        let q = ModelInfo(name: "qwen4:35b-a3b-64k", sizeBytes: 36_000_000_000, parameterSize: "35B", quantization: "Q4_K_M", family: "qwen4", capabilities: ["completion", "tools", "vision", "thinking"], contextLength: 65536,
+                          thinkLevels: [.flag(false), .named("low"), .named("medium"), .named("high"), .named("xhigh"), .named("max")], thinkDefault: .named("high"))
+        let g = ModelInfo(name: "gemma4:26b", sizeBytes: 17_000_000_000, parameterSize: "26B", quantization: "Q4_K_M", family: "gemma4", capabilities: ["completion", "tools", "vision", "thinking"], contextLength: 8192,
+                          thinkLevels: [.flag(false), .flag(true)], thinkDefault: .flag(true))
+        return ([q, g], ["qwen4:35b-a3b-64k"])
+    }
+
+    func conversations() async throws -> [ConversationMeta] {
+        lock.withLock { store.values.map(\.0).sorted { $0.updatedAt > $1.updatedAt } }
+    }
+
+    func conversation(_ id: String) async throws -> (meta: ConversationMeta, messages: [Message], activeTurn: String?) {
+        guard let c = lock.withLock({ store[id] }) else { throw APIError(message: "Conversation not found.", status: 404) }
+        return (c.0, c.1, nil)
+    }
+
+    func patchConversation(_ id: String, title: String?, model: String?, pinned: Bool?) async throws {}
+    func deleteConversation(_ id: String) async throws { lock.withLock { _ = store.removeValue(forKey: id) } }
+    func settings() async throws -> SharedSettings { SharedSettings(defaultModel: "qwen4:35b-a3b-64k", searchMode: "auto", imageTool: true) }
+    func saveSettings(_ s: SharedSettings) async throws {}
+
+    func upload(name: String, mimeType: String, kind: String, path: String?, data: String) async throws -> Attachment {
+        Attachment(id: UUID().uuidString, name: name, mimeType: mimeType, size: data.count, kind: kind, path: path)
+    }
+
+    func startTurn(conversationId: String, body: TurnBody) -> AsyncThrowingStream<TurnEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let now = Date().timeIntervalSince1970 * 1000
+                let user = Message(id: UUID().uuidString, role: "user", content: body.content ?? body.prompt ?? "", createdAt: now)
+                let assistant = Message(id: UUID().uuidString, role: "assistant", content: "", createdAt: now, model: body.settings.model)
+                let meta = ConversationMeta(id: conversationId, title: String((body.content ?? "New chat").prefix(60)), model: body.settings.model, createdAt: now, updatedAt: now, messageCount: 2)
+                self.lock.withLock {
+                    var c = self.store[conversationId] ?? (meta, [])
+                    c.1.append(user)
+                    self.store[conversationId] = c
+                }
+                continuation.yield(.turn(turnId: "demo-turn", conversation: meta, userMessage: user, assistant: assistant))
+                var final = assistant
+                let reply = "Sure. Here's the short version:\n\n1. **Measure first.** Profile before changing anything.\n2. **Fix the hot path.** One change at a time.\n\n```swift\nlet start = ContinuousClock.now\nwork()\nprint(ContinuousClock.now - start)\n```"
+                for word in reply.split(separator: " ", omittingEmptySubsequences: false) {
+                    try? await Task.sleep(for: .milliseconds(25))
+                    let ev = TurnEvent.content(String(word) + " ")
+                    TurnReducer.apply(ev, to: &final)
+                    continuation.yield(ev)
+                }
+                let stats = TurnStats(promptTokens: 812, outputTokens: 64, tokensPerSecond: 141, firstTokenMs: 420, contextLength: 65536)
+                TurnReducer.apply(.done(stats), to: &final)
+                self.lock.withLock { self.store[conversationId]?.1.append(final) }
+                continuation.yield(.done(stats))
+                continuation.yield(.turnEnd(final))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func attachTurn(_ id: String, from: Int) -> AsyncThrowingStream<TurnEvent, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+
+    func stopTurn(_ id: String) async throws {}
+
+    func data(for path: String) async throws -> Data {
+        // A painted stand-in for generated images and photos.
+        let size = CGSize(width: 864, height: 672)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor(red: 0.16, green: 0.19, blue: 0.27, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.85, green: 0.45, blue: 0.30, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: size.height * 0.62, width: size.width, height: size.height * 0.38))
+            UIColor(red: 0.72, green: 0.16, blue: 0.13, alpha: 1).setFill()
+            ctx.fill(CGRect(x: size.width * 0.46, y: size.height * 0.2, width: size.width * 0.08, height: size.height * 0.44))
+        }
+        return image.pngData() ?? Data()
+    }
+}

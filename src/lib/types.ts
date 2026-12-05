@@ -1,0 +1,216 @@
+/** Shared types for the Redstone client and server. */
+
+export type Role = "user" | "assistant";
+
+export type ThinkLevel = false | true | "low" | "medium" | "high" | "xhigh" | "max";
+
+export type SearchMode = "auto" | "always" | "off";
+
+export type ImageQuality = "photo" | "fast";
+
+export type ImageAspect = "square" | "portrait" | "landscape" | "wide" | "ultrawide";
+
+/** A model as the picker sees it (tags merged with /api/show). */
+export interface ModelInfo {
+  name: string;
+  sizeBytes: number;
+  parameterSize: string;
+  quantization: string;
+  family: string;
+  capabilities: string[];
+  contextLength: number;
+  thinkLevels: ThinkLevel[];
+  thinkDefault: ThinkLevel | null;
+}
+
+/** File attached to a user message. Binary data lives in IndexedDB, keyed by id. */
+export interface Attachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: "image" | "text";
+  /** Relative path when attached as part of a folder. */
+  path?: string;
+}
+
+export interface Source {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface SearchImageResult {
+  title: string;
+  thumbnailUrl: string;
+  imageUrl: string;
+  sourceUrl: string;
+  width?: number;
+  height?: number;
+}
+
+/** One tool use inside an assistant turn, kept for display. */
+export interface ToolEvent {
+  id: string;
+  name: string;
+  /** Short human summary, e.g. the search query or URL. */
+  label: string;
+  status: "running" | "done" | "error";
+  error?: string;
+  sources?: Source[];
+  /** Citation number of the first source minus one. */
+  offset?: number;
+  images?: SearchImageResult[];
+}
+
+export interface ImageJobSpec {
+  prompt: string;
+  negativePrompt?: string;
+  aspect: ImageAspect;
+  quality: ImageQuality;
+}
+
+export interface GeneratedImage {
+  id: string;
+  spec: ImageJobSpec;
+  status: "queued" | "running" | "done" | "error";
+  progress?: { step: number; total: number; phase: string };
+  url?: string;
+  width?: number;
+  height?: number;
+  seed?: number;
+  seconds?: number;
+  error?: string;
+}
+
+export interface TurnStats {
+  promptTokens?: number;
+  outputTokens?: number;
+  tokensPerSecond?: number;
+  firstTokenMs?: number;
+  totalMs?: number;
+  doneReason?: string;
+  contextLength?: number;
+  /** Older messages left out so the prompt fit the context window. */
+  trimmedMessages?: number;
+}
+
+export interface Message {
+  id: string;
+  role: Role;
+  content: string;
+  createdAt: number;
+  model?: string;
+  thinking?: string;
+  thinkingMs?: number;
+  thinkingStartedAt?: number;
+  attachments?: Attachment[];
+  tools?: ToolEvent[];
+  images?: GeneratedImage[];
+  stats?: TurnStats;
+  error?: string;
+  /** True when the user stopped the reply. */
+  stopped?: boolean;
+}
+
+export interface ConversationMeta {
+  id: string;
+  title: string;
+  model: string;
+  createdAt: number;
+  updatedAt: number;
+  messageCount: number;
+  pinned?: boolean;
+}
+
+/** Wire format sent to /api/chat. */
+export interface ChatRequestMessage {
+  role: Role;
+  content: string;
+  images?: string[];
+}
+
+export interface ChatRequest {
+  model: string;
+  messages: ChatRequestMessage[];
+  think?: ThinkLevel;
+  searchMode: SearchMode;
+  imageTool: boolean;
+  temperature?: number;
+  numCtx?: number;
+  systemPrompt?: string;
+  displayName?: string;
+  debug?: boolean;
+}
+
+/** NDJSON events streamed from /api/chat. */
+export type ChatEvent =
+  | { t: "status"; text: string }
+  | { t: "thinking"; d: string }
+  | { t: "content"; d: string }
+  | { t: "tool_start"; id: string; name: string; label: string }
+  | {
+      t: "tool_end";
+      id: string;
+      ok: boolean;
+      error?: string;
+      sources?: Source[];
+      offset?: number;
+      images?: SearchImageResult[];
+    }
+  | { t: "image_job"; id: string; spec: ImageJobSpec }
+  | { t: "done"; stats: TurnStats }
+  | { t: "debug"; data: DebugInfo }
+  | { t: "error"; message: string };
+
+export interface DebugInfo {
+  model: string;
+  options: Record<string, unknown>;
+  think: ThinkLevel | undefined;
+  tools: string[];
+  systemPrompt: string;
+  messageCount: number;
+  trimmedMessages: number;
+  estimatedPromptTokens: number;
+  steps: { step: number; toolCalls: string[]; ms: number }[];
+}
+
+/** NDJSON events streamed from /api/images. */
+export type ImageEvent =
+  | { t: "status"; phase: string }
+  | { t: "progress"; step: number; total: number }
+  | { t: "done"; url: string; width: number; height: number; seed: number; seconds: number }
+  | { t: "error"; message: string };
+
+/** Everything a client needs to run a turn; the server keeps no per-user chat settings beyond these. */
+export interface TurnSettings {
+  model: string;
+  think?: ThinkLevel;
+  searchMode: SearchMode;
+  imageTool: boolean;
+  temperature?: number;
+  numCtx?: number;
+  systemPrompt?: string;
+  displayName?: string;
+  debug?: boolean;
+}
+
+export type TurnAction =
+  | { action: "send"; content: string; attachmentIds?: string[] }
+  | { action: "regenerate" }
+  | { action: "edit"; messageId: string; content: string }
+  | { action: "image"; prompt: string; quality: ImageQuality; aspect: ImageAspect }
+  | { action: "retry_image"; messageId: string; imageId: string };
+
+export type TurnRequest = TurnAction & { settings: TurnSettings };
+
+/** Events of one server-side turn. Replayable: a client that reconnects gets them all again. */
+export type TurnEvent =
+  | ChatEvent
+  | { t: "turn"; turnId: string; conversation: ConversationMeta; userMessage?: Message; assistant: Message }
+  | { t: "image_status"; id: string; phase: string }
+  | { t: "image_progress"; id: string; step: number; total: number }
+  | { t: "image_done"; id: string; url: string; width: number; height: number; seed: number; seconds: number }
+  | { t: "image_error"; id: string; message: string }
+  | { t: "stopped" }
+  | { t: "turn_end"; message: Message };

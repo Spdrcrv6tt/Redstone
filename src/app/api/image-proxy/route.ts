@@ -1,38 +1,34 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/auth/guard";
-import {
-  fetchRemoteImage,
-  isAllowedRemoteImageUrl,
-} from "@/lib/image-proxy";
+import { type NextRequest } from "next/server";
+import { requireAuth } from "@/server/auth/guard";
+import { safeFetch } from "@/server/web";
 
-export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-const MAX_BYTES = 5 * 1024 * 1024;
-
+/** Serves web image-search results through this origin so remote hosts never see the visitor. */
 export async function GET(req: NextRequest) {
   const denied = await requireAuth(req);
   if (denied) return denied;
 
-  const raw = req.nextUrl.searchParams.get("url");
-  if (!raw || !isAllowedRemoteImageUrl(raw)) {
-    return new NextResponse("Invalid URL", { status: 400 });
+  const url = req.nextUrl.searchParams.get("url");
+  if (!url) return new Response("Missing url", { status: 400 });
+  try {
+    const img = await safeFetch(url, {
+      accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8",
+      timeoutMs: 12_000,
+      maxBytes: 10_000_000,
+    });
+    if (!img.contentType.startsWith("image/") || img.contentType.includes("svg")) {
+      return new Response("Not an image", { status: 415 });
+    }
+    return new Response(new Uint8Array(img.body), {
+      headers: {
+        "Content-Type": img.contentType,
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch {
+    return new Response("Fetch failed", { status: 502 });
   }
-
-  const result = await fetchRemoteImage(raw);
-  if (!result) {
-    return new NextResponse("Fetch failed", { status: 502 });
-  }
-
-  if (result.buffer.byteLength > MAX_BYTES) {
-    return new NextResponse("Image too large", { status: 413 });
-  }
-
-  return new NextResponse(result.buffer, {
-    status: 200,
-    headers: {
-      "Content-Type": result.contentType,
-      "Cache-Control": "public, max-age=86400, immutable",
-    },
-  });
 }

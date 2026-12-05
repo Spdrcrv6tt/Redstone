@@ -1,0 +1,371 @@
+import Foundation
+import Observation
+import UIKit
+
+/// A file the user picked, before it is uploaded with the message.
+struct PendingAttachment: Identifiable, Hashable {
+    let id = UUID()
+    var name: String
+    var mimeType: String
+    var kind: String // "image" | "text"
+    var path: String?
+    /// base64 for images, the text itself for text files.
+    var data: String
+    var preview: UIImage?
+    var size: Int
+}
+
+/// The reply being written. Kept apart from `messages` so streaming only redraws one row.
+struct LiveTurn: Equatable, Sendable {
+    var turnId: String
+    var conversationId: String
+    var message: Message
+    var events: Int
+}
+
+@Observable @MainActor
+final class ChatStore {
+    var conversations: [ConversationMeta] = []
+    var selectedId: String?
+    var messages: [Message] = []
+    var live: LiveTurn?
+    var models: [ModelInfo] = []
+    var loadedModels: [String] = []
+    var error: String?
+    var loadingConversation = false
+    var draftModel: String?
+    var debug: [String: DebugInfo] = [:]
+    /// Bumped on send and on finish; views use them for haptics and scrolling.
+    var sendCount = 0
+    var finishCount = 0
+    var signedOut = false
+
+    @ObservationIgnored let api: RedstoneAPI
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private let cache = DiskCache()
+
+    init(api: RedstoneAPI, settings: SettingsStore) {
+        self.api = api
+        self.settings = settings
+        conversations = cache.conversations()
+    }
+
+    // MARK: Models
+
+    var currentModelName: String {
+        let wanted = conversations.first { $0.id == selectedId }?.model ?? draftModel ?? settings.defaultModel
+        if models.isEmpty || models.contains(where: { $0.name == wanted }) { return wanted }
+        return (models.first { $0.canUseTools } ?? models[0]).name
+    }
+
+    var currentModel: ModelInfo? { models.first { $0.name == currentModelName } }
+
+    var title: String {
+        guard let id = selectedId else { return "New chat" }
+        return conversations.first { $0.id == id }?.title ?? "Chat"
+    }
+
+    func setModel(_ name: String) {
+        guard let id = selectedId, let i = conversations.firstIndex(where: { $0.id == id }) else {
+            draftModel = name
+            return
+        }
+        conversations[i].model = name
+        Task { try? await api.patchConversation(id, title: nil, model: name, pinned: nil) }
+    }
+
+    // MARK: Loading
+
+    func refresh() async {
+        async let list = api.conversations()
+        async let modelList = api.models()
+        do {
+            conversations = try await list
+            cache.save(conversations: conversations)
+        } catch {
+            handle(error)
+        }
+        if let m = try? await modelList {
+            models = m.models
+            loadedModels = m.loaded
+        }
+    }
+
+    func newChat() {
+        detach()
+        selectedId = nil
+        messages = []
+        draftModel = nil
+        error = nil
+    }
+
+    func open(_ id: String) async {
+        detach()
+        selectedId = id
+        error = nil
+        messages = cache.messages(id)
+        loadingConversation = messages.isEmpty
+        do {
+            let r = try await api.conversation(id)
+            guard selectedId == id else { return }
+            messages = r.messages
+            loadingConversation = false
+            cache.save(messages: r.messages, for: id)
+            upsert(r.meta)
+            if let turn = r.activeTurn {
+                consume(api.attachTurn(turn, from: 0), conversationId: id, turnId: turn)
+            }
+        } catch {
+            loadingConversation = false
+            handle(error)
+        }
+    }
+
+    /// Back from the background: the stream was cut, so pick the reply up again if it's still running.
+    func resume() async {
+        if let id = selectedId { await open(id) }
+        await refresh()
+    }
+
+    // MARK: Sending
+
+    func send(_ text: String, attachments: [PendingAttachment]) async {
+        guard live == nil else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        let conversationId = selectedId ?? UUID().uuidString.lowercased()
+        let optimistic = Message(
+            id: "pending-\(UUID().uuidString)", role: "user", content: trimmed, createdAt: Date().timeIntervalSince1970 * 1000,
+            attachments: attachments.map { Attachment(id: $0.id.uuidString, name: $0.name, mimeType: $0.mimeType, size: $0.size, kind: $0.kind, path: $0.path) })
+        messages.append(optimistic)
+        sendCount += 1
+        do {
+            var ids: [String] = []
+            for a in attachments {
+                ids.append(try await api.upload(name: a.name, mimeType: a.mimeType, kind: a.kind, path: a.path, data: a.data).id)
+            }
+            start(conversationId, TurnBody(action: "send", content: trimmed, attachmentIds: ids, settings: turnSettings()))
+        } catch {
+            messages.removeAll { $0.id == optimistic.id }
+            handle(error)
+        }
+    }
+
+    func regenerate() {
+        guard let id = selectedId, live == nil else { return }
+        sendCount += 1
+        start(id, TurnBody(action: "regenerate", settings: turnSettings()))
+    }
+
+    func edit(_ messageId: String, to text: String) {
+        guard let id = selectedId, live == nil, let i = messages.firstIndex(where: { $0.id == messageId }) else { return }
+        messages = Array(messages[...i])
+        messages[i].content = text
+        sendCount += 1
+        start(id, TurnBody(action: "edit", content: text, messageId: messageId, settings: turnSettings()))
+    }
+
+    func continueReply() async {
+        await send("Continue exactly where you stopped. Don't repeat what you already wrote.", attachments: [])
+    }
+
+    func createImage(_ prompt: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, live == nil else { return }
+        let id = selectedId ?? UUID().uuidString.lowercased()
+        sendCount += 1
+        start(id, TurnBody(action: "image", prompt: trimmed, quality: settings.imageQuality, aspect: settings.imageAspect, settings: turnSettings()))
+    }
+
+    func retryImage(messageId: String, imageId: String) {
+        guard let id = selectedId, live == nil else { return }
+        start(id, TurnBody(action: "retry_image", messageId: messageId, imageId: imageId, settings: turnSettings()))
+    }
+
+    func stop() {
+        guard let turn = live?.turnId else { return }
+        Task { try? await api.stopTurn(turn) }
+    }
+
+    // MARK: Chat list
+
+    func rename(_ id: String, to title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let i = conversations.firstIndex(where: { $0.id == id }) else { return }
+        conversations[i].title = t
+        Task { try? await api.patchConversation(id, title: t, model: nil, pinned: nil) }
+    }
+
+    func togglePin(_ id: String) {
+        guard let i = conversations.firstIndex(where: { $0.id == id }) else { return }
+        let pinned = !(conversations[i].pinned ?? false)
+        conversations[i].pinned = pinned
+        sortConversations()
+        Task { try? await api.patchConversation(id, title: nil, model: nil, pinned: pinned) }
+    }
+
+    func delete(_ id: String) {
+        if selectedId == id { newChat() }
+        conversations.removeAll { $0.id == id }
+        cache.remove(id)
+        cache.save(conversations: conversations)
+        Task { try? await api.deleteConversation(id) }
+    }
+
+    // MARK: Turn streaming
+
+    private func turnSettings() -> TurnSettings {
+        settings.turnSettings(model: currentModel, modelName: currentModelName)
+    }
+
+    private func detach() {
+        streamTask?.cancel()
+        streamTask = nil
+        live = nil
+    }
+
+    private func start(_ conversationId: String, _ body: TurnBody) {
+        detach()
+        error = nil
+        consume(api.startTurn(conversationId: conversationId, body: body), conversationId: conversationId, turnId: nil)
+    }
+
+    /// Reads a turn into `live`, redrawing at most every 50 ms, and re-attaches if the connection drops.
+    private func consume(_ first: AsyncThrowingStream<TurnEvent, Error>, conversationId: String, turnId: String?) {
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            var stream = first
+            var turn = turnId
+            var count = 0
+            var message: Message? = nil
+            var lastDraw = ContinuousClock.now
+            var ended = false
+
+            for attempt in 0..<6 {
+                do {
+                    for try await event in stream {
+                        if Task.isCancelled { return }
+                        count += 1
+                        switch event {
+                        case let .turn(id, meta, _, assistant):
+                            turn = id
+                            message = assistant
+                            self.upsert(meta)
+                            if self.selectedId == nil || self.selectedId == conversationId { self.selectedId = conversationId }
+                            self.live = LiveTurn(turnId: id, conversationId: conversationId, message: assistant, events: count)
+                            await self.reloadMessages(conversationId)
+                        case .debug(let info):
+                            if let m = message { self.debug[m.id] = info }
+                        case .turnEnd(let final):
+                            message = final
+                            ended = true
+                        default:
+                            if var m = message {
+                                TurnReducer.apply(event, to: &m)
+                                message = m
+                                // Tokens are batched; anything else (a tool, an image step) shows at once.
+                                var isToken = false
+                                switch event {
+                                case .content, .thinking: isToken = true
+                                default: break
+                                }
+                                if !isToken || ContinuousClock.now - lastDraw > .milliseconds(50) {
+                                    lastDraw = .now
+                                    self.live?.message = m
+                                    self.live?.events = count
+                                }
+                            }
+                        }
+                        if ended { break }
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    if turn == nil {
+                        self.handle(error)
+                        self.live = nil
+                        return
+                    }
+                }
+                if ended || Task.isCancelled { break }
+                guard let t = turn else { break }
+                try? await Task.sleep(for: .milliseconds(700 * (attempt + 1)))
+                stream = self.api.attachTurn(t, from: count)
+            }
+
+            if Task.isCancelled { return }
+            self.live = nil
+            self.finishCount += 1
+            await self.reloadMessages(conversationId)
+            if let i = self.conversations.firstIndex(where: { $0.id == conversationId }) {
+                self.conversations[i].activeTurn = nil
+                self.conversations[i].updatedAt = Date().timeIntervalSince1970 * 1000
+                self.sortConversations()
+            }
+            if let m = try? await self.api.models() { self.loadedModels = m.loaded }
+        }
+    }
+
+    private func reloadMessages(_ conversationId: String) async {
+        guard selectedId == conversationId, let r = try? await api.conversation(conversationId), selectedId == conversationId else { return }
+        let liveId = live?.message.id
+        messages = r.messages.filter { $0.id != liveId }
+        cache.save(messages: r.messages, for: conversationId)
+    }
+
+    private func upsert(_ meta: ConversationMeta) {
+        conversations.removeAll { $0.id == meta.id }
+        conversations.append(meta)
+        sortConversations()
+        cache.save(conversations: conversations)
+    }
+
+    private func sortConversations() {
+        conversations.sort { a, b in
+            let pa = a.pinned ?? false, pb = b.pinned ?? false
+            return pa != pb ? pa : a.updatedAt > b.updatedAt
+        }
+    }
+
+    private func handle(_ error: Error) {
+        if let api = error as? APIError, api.isUnauthorized {
+            signedOut = true
+            return
+        }
+        if (error as? URLError)?.code == .cancelled || error is CancellationError { return }
+        self.error = error.localizedDescription
+    }
+}
+
+/// Last-known chats on disk, so the app opens instantly and can show history offline.
+struct DiskCache {
+    private let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "Redstone", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    func conversations() -> [ConversationMeta] {
+        (try? JSONDecoder().decode([ConversationMeta].self, from: Data(contentsOf: dir.appending(path: "conversations.json")))) ?? []
+    }
+
+    func save(conversations: [ConversationMeta]) {
+        try? JSONEncoder().encode(conversations).write(to: dir.appending(path: "conversations.json"), options: .atomic)
+    }
+
+    func messages(_ id: String) -> [Message] {
+        (try? JSONDecoder().decode([Message].self, from: Data(contentsOf: dir.appending(path: "c-\(id).json")))) ?? []
+    }
+
+    func save(messages: [Message], for id: String) {
+        try? JSONEncoder().encode(messages).write(to: dir.appending(path: "c-\(id).json"), options: .atomic)
+    }
+
+    func remove(_ id: String) {
+        try? FileManager.default.removeItem(at: dir.appending(path: "c-\(id).json"))
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: dir)
+    }
+}
