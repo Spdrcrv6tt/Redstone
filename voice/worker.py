@@ -632,8 +632,10 @@ def check_request(connection, request):
 async def main() -> None:
     eng = await asyncio.get_running_loop().run_in_executor(None, Engines)
     async with aiohttp.ClientSession() as http:
-        async with serve(lambda ws: handle(ws, eng, http), "127.0.0.1", PORT, process_request=check_request, max_size=2**20, ping_interval=20, ping_timeout=30):
-            log(f"voice worker on 127.0.0.1:{PORT}, API {API}")
+        async with serve(lambda ws: handle(ws, eng, http), "127.0.0.1", PORT, process_request=check_request, max_size=2**20, ping_interval=20, ping_timeout=30) as server:
+            # PORT 0 picks a free port; the Next server reads it from this line.
+            port = next(iter(server.sockets)).getsockname()[1]
+            log(f"voice worker on 127.0.0.1:{port}, API {API}")
             await asyncio.Future()
 
 

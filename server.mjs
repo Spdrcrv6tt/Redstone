@@ -1,0 +1,155 @@
+// Redstone production server: Next.js plus the Live voice socket.
+//
+// Next route handlers can't take WebSocket upgrades, so this wraps Next in a plain Node server. Upgrades to
+// /api/voice/live are authenticated with the same token as the API and piped to the voice worker
+// (voice/worker.py), which this process starts, watches and restarts. Everything else goes to Next.
+
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { createWriteStream, existsSync, statSync, renameSync } from "node:fs";
+import { createServer } from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import next from "next";
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.PORT || 3000);
+const dataDir = process.env.REDSTONE_DATA_DIR?.trim() || "D:\\OLLAMA_HOST\\redstone-data";
+const LIVE_PATH = "/api/voice/live";
+
+const app = next({ dev: false, dir, port });
+const handle = app.getRequestHandler();
+await app.prepare();
+
+// ---------- Voice worker ----------
+
+const voiceKey = randomBytes(24).toString("hex");
+const python = path.join(dir, "voice", ".venv", "Scripts", "python.exe");
+let voicePort = 0;
+let worker = null;
+let restarts = 0;
+let stopping = false;
+
+function workerLog() {
+  const file = path.join(dataDir, "voice-worker.log");
+  try {
+    if (existsSync(file) && statSync(file).size > 5 * 1024 * 1024) renameSync(file, `${file}.1`);
+  } catch {
+    /* keep logging to the big file */
+  }
+  return createWriteStream(file, { flags: "a" });
+}
+
+function startWorker() {
+  if (stopping) return;
+  if (!existsSync(python)) {
+    console.log("[voice] voice/.venv is missing, so Live voice is off.");
+    return;
+  }
+  const log = workerLog();
+  const started = Date.now();
+  voicePort = 0;
+  worker = spawn(python, ["worker.py"], {
+    cwd: path.join(dir, "voice"),
+    env: {
+      ...process.env,
+      REDSTONE_API: `http://127.0.0.1:${port}`,
+      REDSTONE_VOICE_PORT: "0",
+      REDSTONE_VOICE_KEY: voiceKey,
+      HF_HOME: process.env.REDSTONE_VOICE_HF_HOME || "D:\\OLLAMA_HOST\\voice-models\\hf",
+      HF_HUB_OFFLINE: "1",
+      PYTHONUNBUFFERED: "1",
+    },
+    windowsHide: true,
+  });
+  let buffered = "";
+  worker.stdout.on("data", (chunk) => {
+    log.write(chunk);
+    buffered = (buffered + chunk.toString()).slice(-4096);
+    const m = buffered.match(/voice worker on 127\.0\.0\.1:(\d+)/);
+    if (m && !voicePort) {
+      voicePort = Number(m[1]);
+      restarts = 0;
+      console.log(`[voice] worker ready on 127.0.0.1:${voicePort}`);
+    }
+  });
+  worker.stderr.on("data", (chunk) => log.write(chunk));
+  worker.on("exit", (code) => {
+    log.end(`\n[voice] worker exited (${code})\n`);
+    worker = null;
+    voicePort = 0;
+    if (stopping) return;
+    // Back off if it keeps dying right after start.
+    restarts = Date.now() - started < 60_000 ? restarts + 1 : 0;
+    const delay = Math.min(60_000, 2000 * 2 ** restarts);
+    console.log(`[voice] worker exited (${code}); restarting in ${delay / 1000}s`);
+    setTimeout(startWorker, delay).unref();
+  });
+}
+
+function stopWorker() {
+  stopping = true;
+  if (worker) worker.kill();
+}
+for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK"]) {
+  process.on(sig, () => {
+    stopWorker();
+    process.exit(0);
+  });
+}
+process.on("exit", stopWorker);
+
+// ---------- Live socket ----------
+
+async function authorized(authorization) {
+  if (!authorization) return false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/settings`, { headers: { authorization }, signal: AbortSignal.timeout(5000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function refuse(socket, status, text) {
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+async function upgrade(req, socket, head) {
+  socket.on("error", () => socket.destroy());
+  const url = new URL(req.url ?? "/", "http://localhost");
+  if (url.pathname !== LIVE_PATH) return socket.destroy();
+  if (!(await authorized(req.headers.authorization))) return refuse(socket, 401, "Unauthorized");
+  if (!voicePort) return refuse(socket, 503, "Service Unavailable");
+
+  const upstream = net.connect(voicePort, "127.0.0.1");
+  upstream.on("error", () => {
+    upstream.destroy();
+    socket.destroy();
+  });
+  upstream.on("connect", () => {
+    const lines = [`GET /live HTTP/1.1`, `Host: 127.0.0.1:${voicePort}`, `X-Redstone-Voice-Key: ${voiceKey}`];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i];
+      if (/^(host|x-redstone-voice-key)$/i.test(name)) continue;
+      lines.push(`${name}: ${req.rawHeaders[i + 1]}`);
+    }
+    upstream.write(lines.join("\r\n") + "\r\n\r\n");
+    if (head?.length) upstream.write(head);
+    socket.setNoDelay(true);
+    upstream.setNoDelay(true);
+    socket.pipe(upstream).pipe(socket);
+  });
+  socket.on("close", () => upstream.destroy());
+  upstream.on("close", () => socket.destroy());
+}
+
+const server = createServer((req, res) => handle(req, res));
+server.on("upgrade", (req, socket, head) => {
+  upgrade(req, socket, head).catch(() => socket.destroy());
+});
+server.listen(port, () => {
+  console.log(`Redstone on :${port}`);
+  startWorker();
+});
