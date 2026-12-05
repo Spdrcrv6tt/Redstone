@@ -46,6 +46,9 @@ enum CodeResponse {
             return .signedOut
         case 401, 403:
             return .signIn
+        case 404:
+            // Cloudflare never answers a missing sign-in with 404: the server itself has no Code API yet.
+            return .failed(message ?? "This Redstone server doesn't have Redstone Code yet. It needs the latest server update.")
         case 400..<500 where !isJSON:
             return .signIn
         case 500..<600 where !isJSON:

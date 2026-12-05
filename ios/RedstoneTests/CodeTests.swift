@@ -223,6 +223,9 @@ final class CodeAccessTests: XCTestCase {
         XCTAssertEqual(judge(401, "application/json", #"{"error":"Unauthorized"}"#), .signedOut, "the Redstone login itself")
         XCTAssertEqual(judge(503, "application/json", #"{"error":"Redstone Code isn't running on the PC."}"#), .failed("Redstone Code isn't running on the PC."))
         XCTAssertEqual(judge(502, "text/html"), .failed("Couldn't reach Redstone Code (502)."))
+        XCTAssertEqual(judge(404, "text/html; charset=utf-8", "<html>404</html>"),
+                       .failed("This Redstone server doesn't have Redstone Code yet. It needs the latest server update."),
+                       "an older server, not a sign-in: no sign-in loop")
     }
 
     func testCookieMustBeForTheServerHost() {
