@@ -138,11 +138,11 @@ enum LineDiff {
     static let maxCells = 1_500_000
 
     static func lines(_ text: String) -> [String] {
-        if text.isEmpty { return [] }
-        var out = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
-        }
-        if text.hasSuffix("\n") { out.removeLast() }
+        // In Swift "\r\n" is one Character, so it never matches "\n": normalize line endings first.
+        let t = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        if t.isEmpty { return [] }
+        var out = t.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if t.hasSuffix("\n") { out.removeLast() }
         return out
     }
 
