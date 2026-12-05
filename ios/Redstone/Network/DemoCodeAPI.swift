@@ -151,7 +151,7 @@ actor DemoCodeHub {
         while !Task.isCancelled, var queue = queues[id], !queue.isEmpty {
             let text = queue.removeFirst()
             queues[id] = queue
-            emit(id, .user(text))
+            emit(id, .user(text: text))
             try? await Task.sleep(for: .milliseconds(900))
             await write(id, "This is the demo, so nothing ran on a PC. Connected to Redstone, the agent would start on this in `\(metas[id]?.cwd ?? Self.home)` and you'd watch each step here.", ms: 2100)
         }
