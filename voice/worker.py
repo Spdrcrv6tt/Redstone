@@ -453,6 +453,8 @@ class Reply:
         self.user_message_id: str | None = None
         self.text = decision["text"]
         self.retract = False
+        self.heard_at_cut = ""
+        self.heard_s_at_cut = 0.0
         self.generated = False  # the model has finished writing the reply
         self.stop = threading.Event()
         self.interrupted = False
@@ -520,9 +522,12 @@ class Reply:
         self.interrupted = True
         self.stop.set()
         await self.s.send({"t": "flush"})
-        log(f"reply cut ({why}) after hearing: {self.heard()!r}")
+        # What they heard is fixed the moment they cut in; the playback clock keeps running after.
+        self.heard_at_cut = self.heard()
+        self.heard_s_at_cut = self.heard_seconds()
+        log(f"reply cut ({why}) after hearing: {self.heard_at_cut!r}")
         if self.turn_id:
-            if why == "barge" and self.heard_seconds() < 1.0:
+            if why == "barge" and self.heard_s_at_cut < 1.0:
                 # Cut off before a word of the reply played: they weren't done. Take the message back
                 # and run it together with what they're saying now.
                 self.retract = True
@@ -568,7 +573,7 @@ class Reply:
                     await s.voice_api("truncate", messageId=self.user_message_id, heard="", retract=True)
                     log("took the message back; it continues in the next one")
                 else:
-                    r = await s.voice_api("truncate", messageId=self.message_id, heard=self.heard())
+                    r = await s.voice_api("truncate", messageId=self.message_id, heard=self.heard_at_cut)
                     log(f"stored reply cut to what was heard ({r.get('truncated')})")
             except Exception as e:
                 log("truncate failed:", e)
