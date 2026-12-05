@@ -64,6 +64,10 @@ function killTree(pid: number | undefined) {
 // ---------- shell ----------
 
 const CWD_MARK = "__REDSTONE_CWD__";
+const PID_MARK = "__REDSTONE_PID__";
+/** Git Bash's own kill: programs bash starts don't show up as its children in Windows' process tree (fork
+ *  emulation), so taskkill /T misses them. Killing bash's process group catches all of them. */
+const MSYS_KILL = path.join(path.dirname(BASH), "..", "usr", "bin", "kill.exe");
 
 async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const command = str(args.command).trim();
@@ -71,8 +75,9 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const blocked = blockedCommand(command);
   if (blocked) return { ok: false, output: `Blocked: ${blocked}. This is a standing rule; don't work around it.` };
   const timeout = Math.min(600, Math.max(1, num(args.timeout_seconds, 120))) * 1000;
-  // Report the directory the command ended in, so `cd` carries over to the next command.
-  const script = `${command}\n__rs=$?\necho\necho "${CWD_MARK}$(pwd -W 2>/dev/null || pwd)"\nexit $__rs`;
+  // First line: bash's own PID (its process group), for stopping. Last line: the directory it ended in, so
+  // `cd` carries over to the next command.
+  const script = `echo "${PID_MARK}$$"\n${command}\n__rs=$?\necho\necho "${CWD_MARK}$(pwd -W 2>/dev/null || pwd)"\nexit $__rs`;
   const started = Date.now();
   return new Promise<ToolResult>((done) => {
     const child = spawn(BASH, ["--noprofile", "--norc", "-c", script], {
@@ -81,25 +86,45 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
       windowsHide: true,
     });
     let out = "";
+    let msysPid = "";
     const add = (b: Buffer) => {
       if (out.length < 4_000_000) out += b.toString("utf8");
+      if (!msysPid) msysPid = out.match(new RegExp(`${PID_MARK}(\\d+)`))?.[1] ?? "";
     };
     child.stdout.on("data", add);
     child.stderr.on("data", add);
     let timedOut = false;
+    let finished = false;
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    const kill = () => {
+      if (msysPid && existsSync(MSYS_KILL)) spawnSync(MSYS_KILL, ["-9", "--", `-${msysPid}`], { windowsHide: true });
+      killTree(child.pid);
+      // If something still holds the output pipes open, don't hang the agent waiting for it.
+      fallback = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(null);
+      }, 3000);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      killTree(child.pid);
+      kill();
     }, timeout);
-    const onAbort = () => killTree(child.pid);
+    const onAbort = () => kill();
     ctx.signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (e) => {
       clearTimeout(timer);
+      finished = true;
       done({ ok: false, output: `Couldn't start bash: ${e.message}` });
     });
-    child.on("close", (code) => {
+    child.on("close", (code) => finish(code));
+    function finish(code: number | null) {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
+      clearTimeout(fallback);
       ctx.signal.removeEventListener("abort", onAbort);
+      out = out.replace(new RegExp(`^${PID_MARK}\\d+\\r?\\n?`), "");
       const i = out.lastIndexOf(CWD_MARK);
       if (i >= 0) {
         const dir = out.slice(i + CWD_MARK.length).trim().split(/\r?\n/)[0];
@@ -112,8 +137,8 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
       if (timedOut) tail = `\n[timed out after ${timeout / 1000}s and was stopped]`;
       else if (ctx.signal.aborted) tail = "\n[stopped]";
       else if (code) tail = `\n[exit code ${code}]`;
-      done({ ok: !timedOut && !code, output: clip(out || "(no output)") + tail, meta: { exitCode: code, seconds: Number(secs), cwd: ctx.cwd } });
-    });
+      done({ ok: !timedOut && !ctx.signal.aborted && !code, output: clip(out || "(no output)") + tail, meta: { exitCode: code, seconds: Number(secs), cwd: ctx.cwd } });
+    }
   });
 }
 
@@ -126,11 +151,18 @@ async function powershell(args: Record<string, unknown>, ctx: ToolContext): Prom
   if (blocked) return { ok: false, output: `Blocked: ${blocked}. This is a standing rule; don't work around it.` };
   const timeout = Math.min(600, Math.max(1, num(args.timeout_seconds, 120))) * 1000;
   // -EncodedCommand sidesteps every quoting problem; the last line reports the folder it ended in.
+  // Errors are folded into the output stream inside the script, so they come back as plain text (redirected
+  // stderr would arrive as CLIXML). Set-Location in the block still moves the process, so cd carries over.
   const script = `$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+$global:__failed = $false
+$global:LASTEXITCODE = 0
+& {
 ${command}
-$__ok = $?
-"\`n${PS_MARK}$((Get-Location).Path)"
-if (-not $__ok) { exit 1 }`;
+} 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $global:__failed = $true }; $_ } | Out-String -Width 250 -Stream | ForEach-Object { [Console]::Out.WriteLine($_) }
+if ($LASTEXITCODE) { $global:__failed = $true }
+[Console]::Out.WriteLine("${PS_MARK}" + (Get-Location).Path)
+if ($global:__failed) { exit 1 }`;
   const encoded = Buffer.from(script, "utf16le").toString("base64");
   const started = Date.now();
   return new Promise<ToolResult>((done) => {
@@ -164,12 +196,19 @@ if (-not $__ok) { exit 1 }`;
         if (dir && !dir.includes("::")) ctx.setCwd(dir);
         out = out.slice(0, i);
       }
-      out = out.replace(/\r\n/g, "\n").trimEnd();
+      // PowerShell writes progress and error records as CLIXML when its output is redirected: keep the text only.
+      out = out
+        .replace(/#< CLIXML\r?\n?/g, "")
+        .replace(/<Objs [\s\S]*?<\/Objs>/g, (xml) =>
+          [...xml.matchAll(/<S S="Error">([\s\S]*?)<\/S>/g)].map((m) => m[1].replace(/_x000D__x000A_/g, "\n")).join("")
+        )
+        .replace(/\r\n/g, "\n")
+        .trimEnd();
       let tail = "";
       if (timedOut) tail = `\n[timed out after ${timeout / 1000}s and was stopped]`;
       else if (ctx.signal.aborted) tail = "\n[stopped]";
       else if (code) tail = `\n[exit code ${code}]`;
-      done({ ok: !timedOut && !code, output: clip(out || "(no output)") + tail, meta: { exitCode: code, seconds: Math.round((Date.now() - started) / 100) / 10, cwd: ctx.cwd } });
+      done({ ok: !timedOut && !ctx.signal.aborted && !code, output: clip(out || "(no output)") + tail, meta: { exitCode: code, seconds: Math.round((Date.now() - started) / 100) / 10, cwd: ctx.cwd } });
     });
   });
 }
