@@ -3,7 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { CONTEXT, DATA, KEEP_ALIVE, MAX_STEPS, MODEL, OLLAMA, THINK_LIMIT } from "./config.ts";
+import { execFile } from "node:child_process";
+import { CONTEXT, DATA, KEEP_ALIVE, MAX_STEPS, MODEL, OLLAMA, STALL_MS, THINK_LIMIT } from "./config.ts";
 import { COMPACT_PROMPT, systemPrompt } from "./prompt.ts";
 import { IMPLS, TOOL_DEFS, type Todo } from "./tools.ts";
 
@@ -328,6 +329,41 @@ export class Session {
     // tells it to act).
     const cut = new AbortController();
     let overthought = false;
+    // Minutes with no bytes from Ollama: cut the step off and say why, instead of Node's bare "terminated".
+    let stalled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const kick = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        stalled = true;
+        cut.abort();
+      }, STALL_MS);
+    };
+    kick();
+    try {
+      return await this.stream(body, signal, cut, kick, () => stalled, () => overthought, () => {
+        overthought = true;
+        cut.abort();
+      });
+    } catch (e) {
+      if (stalled && !signal.aborted) throw new Error(await stallMessage());
+      if ((e as Error).message === "terminated" && !signal.aborted)
+        throw new Error("The connection to Ollama dropped in the middle of a reply (it may have restarted or run out of GPU memory). Send a message to try again.");
+      throw e;
+    } finally {
+      clearTimeout(stallTimer);
+    }
+  }
+
+  private async stream(
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    cut: AbortController,
+    kick: () => void,
+    stalled: () => boolean,
+    overthought: () => boolean,
+    cutThinking: () => void
+  ) {
     const res = await fetch(`${OLLAMA}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -349,14 +385,14 @@ export class Session {
       try {
         chunk = await reader.read();
       } catch (e) {
-        if (overthought && !signal.aborted) break;
+        if (overthought() && !stalled() && !signal.aborted) break;
         throw e;
       }
       const { done, value } = chunk;
       if (done) break;
-      if (!overthought && !text && !calls.length && thinking.length > THINK_LIMIT) {
-        overthought = true;
-        cut.abort();
+      kick();
+      if (!overthought() && !text && !calls.length && thinking.length > THINK_LIMIT) {
+        cutThinking();
         continue;
       }
       buf += decoder.decode(value, { stream: true });
@@ -393,7 +429,7 @@ export class Session {
         }
       }
     }
-    return { text: text.trim(), thinking: thinking.trim(), calls, promptTokens, tokens, tps, overthought };
+    return { text: text.trim(), thinking: thinking.trim(), calls, promptTokens, tokens, tps, overthought: overthought() };
   }
 
   /** Near the context limit: replace the history with a summary written by the model. */
@@ -412,4 +448,21 @@ export class Session {
     this.emit({ t: "compacted", summary, at: Date.now() });
     this.save();
   }
+}
+
+/** Why a step stalled, for John: Ollama went quiet, and what the GPU looked like at that moment. */
+async function stallMessage(): Promise<string> {
+  const gpu = await new Promise<string>((resolve) => {
+    execFile(
+      "nvidia-smi",
+      ["--query-gpu=memory.used,memory.total,utilization.gpu", "--format=csv,noheader,nounits"],
+      { timeout: 5000, windowsHide: true },
+      (err, out) => {
+        const m = !err && /(\d+),\s*(\d+),\s*(\d+)/.exec(String(out));
+        resolve(m ? ` The GPU had ${(Number(m[1]) / 1024).toFixed(1)} of ${(Number(m[2]) / 1024).toFixed(1)} GB in use and was ${m[3]}% busy.` : "");
+      }
+    );
+  });
+  const minutes = Math.round(STALL_MS / 6000) / 10;
+  return `The model stopped answering for ${minutes} minute${minutes === 1 ? "" : "s"}, so this step was cut off.${gpu} Something else is probably using the GPU (image generation, a render or another model). Send a message to try again once it's free.`;
 }

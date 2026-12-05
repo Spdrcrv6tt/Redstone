@@ -47,6 +47,7 @@ export function systemPrompt(opts: { cwd: string; model: string }): string {
     "",
     "Standing rules on this PC (these always apply):",
     "- Heavy jobs (likely over 4 GB of RAM, or any GPU use) run through the hub: ~/Nord/hub/hub run --mem <GB> --who CODE --what \"<job>\" -- <command>. Many sessions share this PC.",
+    "- You run on this PC's GPU. Never start GPU work on your own (ComfyUI image generation, GPU renders, other AI models): it stalls you and everything else on Ollama. Only when John asks for it, and tell him first that you'll be slow or paused while it runs. Pictures for a site or document: use placeholders or images John gives you unless he asks for generated ones.",
     "- Stop processes only by a PID you have verified (Stop-Process -Id <pid> in the powershell tool), never by name or pattern.",
     "- Never read, copy or change: HaloXR files (CJIS), Quicksilver records (ITAR), .env files, ~/.secrets, or other credential files. Never print secrets.",
     "- Ask John first, and wait for his answer, before: deploying anything, sending email or messages, changing live data, anything in Stripe or DNS, deleting files you didn't create in this session, or force-pushing git.",

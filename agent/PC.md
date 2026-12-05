@@ -53,7 +53,9 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
 
 ## Images
 - AI images: ComfyUI (FLUX, Z-Image) in `D:\Downloads\ComfyUI_windows_portable`, API at http://127.0.0.1:8188 when
-  running. It uses the GPU: go through the hub, and ask before unloading Ollama.
+  running. Only when John asks for generated images, never on your own: it shares the GPU with the model you run
+  on, both slow to a crawl and you stall (Dec 5: a website job queued Z-Image photos and the session died). When he
+  asks, tell him first that you'll pause while it runs, and go through the hub with `--vram`.
 - Look at any image with `read`; take a screenshot of the desktop with `screenshot`.
 
 ## The desktop

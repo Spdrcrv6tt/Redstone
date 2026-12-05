@@ -37,3 +37,8 @@ export const MAX_STEPS = 120;
 
 /** Reasoning (characters, about 6K tokens or a minute) allowed in one step before it must act. */
 export const THINK_LIMIT = Number(process.env.REDSTONE_CODE_THINK_LIMIT || 24_000);
+
+/** Silence from Ollama (no bytes) before a step is called stalled. A cold load plus a full 64K prompt read takes
+ * well under a minute; minutes of silence means the GPU is busy with something else. Under Node's own 5-minute
+ * cutoff, which only says "terminated". */
+export const STALL_MS = Number(process.env.REDSTONE_CODE_STALL_MS || 180_000);
