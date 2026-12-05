@@ -18,7 +18,7 @@ using System; using System.Runtime.InteropServices;
 public static class RcU32 {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, int data, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr extra);
 }
 "@
@@ -97,13 +97,25 @@ export async function screenshot(signal?: AbortSignal): Promise<{ image: ModelIm
 $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-try { $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size) } catch { "LOCKED"; exit 3 }
+function Grab { try { $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size); return $true } catch { return $false } }
+if (-not (Grab)) {
+  # Usually the display is asleep: nudge the mouse a pixel and back to wake it (a locked PC stays locked).
+  [RcU32]::mouse_event(0x0001, 1, 0, 0, [UIntPtr]::Zero); [RcU32]::mouse_event(0x0001, -1, 0, 0, [UIntPtr]::Zero)
+  Start-Sleep -Milliseconds 1500
+  if (-not (Grab)) {
+    $session = (Get-Process -Id $PID).SessionId
+    if (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) { "LOCKED" } else { "NOWAKE" }
+    exit 3
+  }
+}
 $g.Dispose()
 $cursor = [System.Windows.Forms.Cursor]::Position
 "$($b.Left) $($b.Top) $($b.Width) $($b.Height) $($cursor.X) $($cursor.Y)"
 Save-ForModel $bmp ${JSON.stringify(tmp)}`;
   const r = await ps(script, signal);
-  if (r.out.includes("LOCKED")) return "The screen can't be captured right now (the PC is probably locked or asleep).";
+  if (r.out.includes("LOCKED"))
+    return "The PC is locked, so the screen can't be seen or used until John unlocks it. Don't retry or try to unlock it; finish what you can without the screen and tell John.";
+  if (r.out.includes("NOWAKE")) return "The screen couldn't be captured (the display didn't wake). Try once more in a few seconds; if it fails again, tell John.";
   const lines = r.out.trim().split(/\r?\n/);
   const geo = lines.find((l) => /^-?\d+ -?\d+ \d+ \d+ -?\d+ -?\d+$/.test(l.trim()));
   const fit = lines[lines.length - 1].match(/^(\d+) (\d+) ([\d.]+)$/);
