@@ -22,6 +22,8 @@ export interface SessionMeta {
   status: "idle" | "running";
   todos: Todo[];
   promptTokens?: number;
+  /** The window promptTokens counts against (the agent reports it). */
+  contextLimit?: number;
 }
 
 export interface CodeStatus {
@@ -44,8 +46,8 @@ export type AgentEvent = { seq?: number; at: number } & (
   | { t: "ping" }
 );
 
-/** The model's context window; promptTokens is out of this. */
-export const CONTEXT_TOKENS = 65536;
+/** The model's context window when the agent doesn't say (the shared Qwen4 tag is 128K since Dec 5, 2026). */
+export const CONTEXT_TOKENS = 131072;
 
 export const THINK_LEVELS: { value: Think; label: string }[] = [
   { value: false, label: "Off" },
