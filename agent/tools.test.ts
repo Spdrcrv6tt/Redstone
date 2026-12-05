@@ -54,10 +54,9 @@ test("overwrite needs a read first; edit doesn't; both refuse a file changed sin
   assert.match(e2.output, /changed since you read it/);
 });
 
-test("bash: Windows-style options aren't turned into paths", async () => {
-  const r = await IMPLS.bash({ command: 'cmd /c "echo /PID /FI ok"' }, ctx());
-  assert.match(r.output, /\/PID \/FI ok/);
-  assert.doesNotMatch(r.output, /Program Files\/Git/);
+test("bash: POSIX paths still reach Windows programs (the hub launcher depends on it)", async () => {
+  const r = await IMPLS.bash({ command: `node -e "console.log(require('fs').existsSync(process.argv[1]))" "$HOME/Nord/hub/hub.py"` }, ctx());
+  assert.match(r.output, /true/);
 });
 
 test("bash: a program waiting for keyboard input gets end-of-input instead of hanging", async () => {

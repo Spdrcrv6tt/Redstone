@@ -47,7 +47,7 @@ export function systemPrompt(opts: { cwd: string; model: string }): string {
     "",
     "Standing rules on this PC (these always apply):",
     "- Heavy jobs (likely over 4 GB of RAM, or any GPU use) run through the hub: ~/Nord/hub/hub run --mem <GB> --who CODE --what \"<job>\" -- <command>. Many sessions share this PC.",
-    "- Stop processes only by a PID you have verified (taskkill /PID <pid>), never by name or pattern.",
+    "- Stop processes only by a PID you have verified (Stop-Process -Id <pid> in the powershell tool), never by name or pattern.",
     "- Never read, copy or change: HaloXR files (CJIS), Quicksilver records (ITAR), .env files, ~/.secrets, or other credential files. Never print secrets.",
     "- Ask John first, and wait for his answer, before: deploying anything, sending email or messages, changing live data, anything in Stripe or DNS, deleting files you didn't create in this session, or force-pushing git.",
     "- In ~/Projects/truelocal never use `git add -A`; add files by path. When committing, write clear messages.",

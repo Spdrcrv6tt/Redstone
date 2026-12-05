@@ -87,8 +87,7 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   return new Promise<ToolResult>((done) => {
     const child = spawn(BASH, ["--noprofile", "--norc", "-c", script], {
       cwd: ctx.cwd,
-      // No MSYS path conversion: it turns Windows options like `taskkill /PID` into paths.
-      env: { ...process.env, CI: "1", TERM: "dumb", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" },
+      env: { ...process.env, CI: "1", TERM: "dumb", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0" },
       windowsHide: true,
       // No keyboard: anything that waits for input (a y/n prompt, a bare `cmd`) gets end-of-input instead of hanging.
       stdio: ["ignore", "pipe", "pipe"],
@@ -594,7 +593,7 @@ const fn = (name: string, description: string, properties: Record<string, unknow
 export const TOOL_DEFS = [
   fn(
     "bash",
-    "Run a command in Git Bash on this Windows PC (POSIX syntax; git, node, python, npm work too; use the powershell tool for Windows-specific work). The working directory carries over between calls; environment changes don't. Default timeout 120 s, max 600.",
+    "Run a command in Git Bash on this Windows PC (POSIX syntax; git, node, python, npm, the hub work too). Git Bash turns /X arguments into paths, so Windows commands with /switches (taskkill, tasklist, cmd /c, schtasks, robocopy) go in the powershell tool. The working directory carries over between calls; environment changes don't. Default timeout 120 s, max 600.",
     {
       command: { type: "string", description: "The command to run." },
       timeout_seconds: { type: "number", description: "Optional timeout in seconds (max 600)." },

@@ -15,7 +15,7 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
   `~/Nord/hub/hub run --mem <GB> [--vram <GB>] --who CODE --what "<job>" -- <command>`
   (`--sh` for a quoted shell string). `~/Nord/hub/hub status` shows free memory. Guide: `~/Nord/hub/README.md`.
 - The 4090 is mostly taken by Ollama (that's you). Don't load other large models.
-- Stop processes only by a PID you've checked (`taskkill /PID <pid> /F`), never by name.
+- Stop processes only by a PID you've checked (`Stop-Process -Id <pid> -Force` in the powershell tool), never by name.
 
 ## Programs
 - Node 22 (`node`, `npm`, `npx`), Python 3.14 (`python`), uv (`~/.local/bin/uv.exe`) for venvs, git and `gh`
