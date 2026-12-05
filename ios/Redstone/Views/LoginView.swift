@@ -7,70 +7,98 @@ struct LoginView: View {
     @State private var password = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var showServer = false
     @FocusState private var focus: Field?
 
     enum Field { case server, username, password }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    HStack(spacing: 12) {
-                        RedstoneMark().frame(width: 34, height: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Redstone").font(.title2.weight(.semibold))
-                            Text("Chat with the models on your own PC.").font(.subheadline).foregroundStyle(.secondary)
+        ZStack {
+            Look.canvas.ignoresSafeArea()
+            EmberGlow(intensity: 0.6)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 14) {
+                    RedstoneMark().frame(width: 44, height: 44).padding(.top, 90)
+                    Text("Redstone").font(.system(size: 30, weight: .regular))
+                    Text("Chat with the models on your own PC.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 24)
+
+                    if showServer {
+                        field {
+                            TextField("Server", text: $server)
+                                .keyboardType(.URL)
+                                .textContentType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .focused($focus, equals: .server)
                         }
                     }
-                    .padding(.vertical, 6)
-                    .listRowBackground(Color.clear)
-                }
-                Section("Server") {
-                    TextField("https://redstone.example.com", text: $server)
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .server)
-                }
-                Section("Account") {
-                    TextField("Username", text: $username)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .username)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .password }
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .focused($focus, equals: .password)
-                        .submitLabel(.go)
-                        .onSubmit { Task { await signIn() } }
-                }
-                if let error {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                    field {
+                        TextField("Username", text: $username)
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .username)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .password }
                     }
-                }
-                Section {
+                    field {
+                        SecureField("Password", text: $password)
+                            .textContentType(.password)
+                            .focused($focus, equals: .password)
+                            .submitLabel(.go)
+                            .onSubmit { Task { await signIn() } }
+                    }
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(Look.ember).multilineTextAlignment(.center)
+                    }
                     Button {
                         Task { await signIn() }
                     } label: {
-                        HStack {
-                            Spacer()
-                            if busy { ProgressView() } else { Text("Sign In").fontWeight(.semibold) }
-                            Spacer()
+                        Group {
+                            if busy { ProgressView().tint(.white) } else { Text("Sign In").font(.body.weight(.semibold)) }
                         }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .contentShape(Capsule())
                     }
-                    .disabled(busy || username.isEmpty || password.isEmpty)
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(Look.ember).interactive(), in: Capsule())
+                    .disabled(busy)
+                    .padding(.top, 6)
+
+                    Button(showServer ? "Hide server address" : "Use a different server") {
+                        withAnimation(.smooth) { showServer.toggle() }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
                 }
+                .padding(.horizontal, 28)
+                .frame(maxWidth: 440)
+                .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Sign In")
-            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 
+    private func field<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .padding(.horizontal, 20)
+            .frame(height: 54)
+            .glassEffect(.regular.interactive(), in: Capsule())
+    }
+
     private func signIn() async {
+        guard !username.isEmpty, !password.isEmpty else {
+            error = "Enter your username and password."
+            return
+        }
         var text = server.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.hasPrefix("http") { text = "https://" + text }
         guard let url = URL(string: text) else {

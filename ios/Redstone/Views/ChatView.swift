@@ -50,6 +50,8 @@ struct ChatScreen: View {
             .toolbarTitleDisplayMode(.inline)
             .navigationTitle("")
         }
+        // Controls stay neutral, as in Gemini; the ember accent is kept for send, Live and links.
+        .tint(Color.primary)
         .sheet(item: Binding(get: { exportText.map { ShareText(text: $0) } }, set: { exportText = $0?.text })) { item in
             ShareSheet(items: [item.text])
         }

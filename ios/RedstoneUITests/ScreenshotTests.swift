@@ -77,6 +77,17 @@ final class ScreenshotTests: XCTestCase {
         openChat("Lighthouse at dusk")
         snap("09-image")
 
+        // Dark appearance: home, a code reply, the image.
+        XCUIDevice.shared.appearance = .dark
+        app.buttons["New chat"].firstMatch.tap()
+        sleep(2)
+        snap("11-dark-home")
+        openChat("Typed debounce with flush")
+        snap("12-dark-code")
+        openChat("What's new in Ollama")
+        snap("13-dark-sources")
+        XCUIDevice.shared.appearance = .light
+
         // Model dropdown.
         let model = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Model:'")).firstMatch
         if model.waitForExistence(timeout: 5) {

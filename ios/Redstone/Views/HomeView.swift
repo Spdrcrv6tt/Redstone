@@ -41,6 +41,22 @@ struct EmberGlow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        ZStack(alignment: .bottom) {
+            // A soft wash of colour under the dots, so the glow reads in light mode too.
+            Ellipse()
+                .fill(LinearGradient(colors: [Color(red: 1, green: 0.55, blue: 0.3), Look.ember, Color(red: 0.78, green: 0.14, blue: 0.45)], startPoint: .leading, endPoint: .trailing))
+                .frame(height: 260)
+                .offset(y: 150)
+                .blur(radius: 70)
+                .opacity((scheme == .dark ? 0.5 : 0.38) * intensity)
+            dots
+        }
+        .frame(height: 340)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var dots: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
@@ -61,15 +77,12 @@ struct EmberGlow: View {
                             : hue < 0.7 ? Look.ember : Color(red: 0.75, green: 0.12, blue: 0.42)
                         let d = 1.2 + 2.6 * strength
                         let rect = CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)
-                        ctx.fill(Path(ellipseIn: rect), with: .color(color.opacity((dark ? 0.85 : 0.55) * strength)))
+                        ctx.fill(Path(ellipseIn: rect), with: .color(color.opacity((dark ? 0.85 : 0.75) * strength)))
                     }
                 }
             }
             .blur(radius: 0.4)
             .mask(LinearGradient(colors: [.clear, .black.opacity(0.9), .black], startPoint: .top, endPoint: .bottom))
         }
-        .frame(height: 340)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }

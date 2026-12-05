@@ -43,6 +43,7 @@ struct ToolsSheet: View {
             }
             .padding(20)
         }
+        .tint(Look.ember)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
