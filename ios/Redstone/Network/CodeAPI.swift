@@ -17,6 +17,9 @@ protocol CodeAPI: AnyObject, Sendable {
     func session(_ id: String) async throws -> (meta: CodeMeta, events: [CodeEvent])
     func send(_ id: String, text: String) async throws -> CodeMeta
     func stop(_ id: String) async throws
+    func rename(_ id: String, title: String) async throws -> CodeMeta
+    /// Stops the session if it's working and removes it from the PC.
+    func delete(_ id: String) async throws
     /// NDJSON: saved events with `seq >= from`, then live ones, until the connection ends.
     func events(_ id: String, from: Int) -> AsyncThrowingStream<CodeEvent, Error>
 }
@@ -49,6 +52,9 @@ enum CodeResponse {
         case 404:
             // Cloudflare never answers a missing sign-in with 404: the server itself has no Code API yet.
             return .failed(message ?? "This Redstone server doesn't have Redstone Code yet. It needs the latest server update.")
+        case 405:
+            // An older server without this action (rename, delete), not a sign-in problem.
+            return .failed(message ?? "This needs the latest Redstone server update.")
         case 400..<500 where !isJSON:
             return .signIn
         case 500..<600 where !isJSON:
@@ -180,6 +186,17 @@ final class LiveCodeAPI: CodeAPI, @unchecked Sendable {
     func stop(_ id: String) async throws {
         struct R: Decodable { var stopped: Bool? }
         _ = try await send(request(Self.path(id) + "/stop", method: "POST"), as: R.self)
+    }
+
+    func rename(_ id: String, title: String) async throws -> CodeMeta {
+        struct R: Decodable { var session: CodeMeta }
+        let body = try JSONEncoder().encode(["title": title])
+        return try await send(request(Self.path(id), method: "PATCH", body: body), as: R.self).session
+    }
+
+    func delete(_ id: String) async throws {
+        struct R: Decodable { var deleted: Bool? }
+        _ = try await send(request(Self.path(id), method: "DELETE"), as: R.self)
     }
 
     func events(_ id: String, from: Int) -> AsyncThrowingStream<CodeEvent, Error> {

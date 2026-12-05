@@ -22,7 +22,7 @@ async function handle(req: NextRequest, { params }: Ctx): Promise<Response> {
 
   const upstream = await agentFetch(target, {
     method: req.method,
-    body: req.method === "POST" ? await req.text() : undefined,
+    body: req.method === "POST" || req.method === "PATCH" ? await req.text() : undefined,
     signal: req.signal,
   });
   const type = upstream.headers.get("content-type") ?? "application/json";
@@ -37,3 +37,5 @@ async function handle(req: NextRequest, { params }: Ctx): Promise<Response> {
 
 export const GET = handle;
 export const POST = handle;
+export const PATCH = handle;
+export const DELETE = handle;

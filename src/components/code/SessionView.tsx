@@ -173,11 +173,11 @@ function useSessionStream(id: string) {
   return { view, setView, phase };
 }
 
-function ContextMeter({ used }: { used: number }) {
-  const pct = Math.min(100, Math.round((used / CONTEXT_TOKENS) * 100));
+function ContextMeter({ used, limit = CONTEXT_TOKENS }: { used: number; limit?: number }) {
+  const pct = Math.min(100, Math.round((used / limit) * 100));
   return (
     <Tooltip
-      content={`${used.toLocaleString()} of ${CONTEXT_TOKENS.toLocaleString()} tokens of context used. Older history is summarized at 75%.`}
+      content={`${used.toLocaleString()} of ${limit.toLocaleString()} tokens of context in use. Old tool results are cleared from 35% (their full text stays on the PC), and the session is summarized at 80%.`}
       relationship="description"
     >
       <div
@@ -345,7 +345,7 @@ export function SessionView({ id }: { id: string }) {
   return (
     <>
       <CodeHeader title={title} subtitle={meta?.cwd}>
-        <ContextMeter used={meta?.promptTokens ?? 0} />
+        <ContextMeter used={meta?.promptTokens ?? 0} limit={meta?.contextLimit} />
       </CodeHeader>
       {phase.kind === "notfound" ? (
         <div className={s.gone}>

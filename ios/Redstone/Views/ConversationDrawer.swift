@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// Chats: search, pinned and recent conversations, new chat and settings in the glass top bar.
+/// Chats: search, Redstone Code sessions, pinned and recent conversations, new chat and settings in the glass top bar.
 /// On iPhone it slides in from the left over the conversation; on iPad it is the sidebar.
 /// The container provides the navigation bar (a NavigationStack in the drawer, the split view's column on iPad).
 struct ConversationDrawer: View {
     @Bindable var chat: ChatStore
     /// Chats or Redstone Code: the drawer switches the main area between them.
     @Binding var section: AppSection
-    /// A Code session is working on the PC.
-    var codeRunning = false
+    /// Redstone Code, when this server has it: its sessions are listed above the chats, like chats.
+    var code: CodeStore?
     var openSettings: () -> Void
     var close: () -> Void
     @Environment(SettingsStore.self) private var settings
@@ -16,6 +16,11 @@ struct ConversationDrawer: View {
     @State private var renaming: ConversationMeta?
     @State private var renameText = ""
     @State private var deleting: ConversationMeta?
+    @State private var showAllCode = false
+    @State private var renamingCode: CodeMeta?
+    @State private var deletingCode: CodeMeta?
+    /// Code sessions shown before "Show all".
+    private static let codeShown = 5
 
     private var groups: [(String, [ConversationMeta])] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -45,8 +50,8 @@ struct ConversationDrawer: View {
 
     var body: some View {
         List {
-            if query.isEmpty {
-                Section { codeRow }
+            if let code {
+                codeSection(code)
             }
             ForEach(groups, id: \.0) { group in
                 Section {
@@ -74,7 +79,11 @@ struct ConversationDrawer: View {
         .navigationTitle("Chats")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, prompt: "Search chats")
-        .refreshable { await chat.refresh() }
+        .refreshable {
+            await chat.refresh()
+            await code?.refresh()
+        }
+        .task { await code?.refresh() }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button(action: openSettings) {
@@ -113,12 +122,60 @@ struct ConversationDrawer: View {
         } message: {
             Text("“\(deleting?.title ?? "")” is deleted from Redstone on every device.")
         }
+        .alert("Rename session", isPresented: Binding(get: { renamingCode != nil }, set: { if !$0 { renamingCode = nil } })) {
+            TextField("Title", text: $renameText)
+            Button("Cancel", role: .cancel) { renamingCode = nil }
+            Button("Save") {
+                if let r = renamingCode { code?.rename(r.id, to: renameText) }
+                renamingCode = nil
+            }
+        }
+        .confirmationDialog("Delete this session?", isPresented: Binding(get: { deletingCode != nil }, set: { if !$0 { deletingCode = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let d = deletingCode { withAnimation { code?.delete(d.id) } }
+                deletingCode = nil
+            }
+        } message: {
+            Text("“\(deletingCode?.title ?? "")” and its history are removed from the PC. Files it changed stay as they are.")
+        }
     }
 
-    /// Redstone Code: sessions running on the PC.
-    private var codeRow: some View {
-        let selected = section == .code
+    /// Redstone Code: a new session (an empty window, like a new chat) and the sessions on the PC, newest first.
+    @ViewBuilder private func codeSection(_ code: CodeStore) -> some View {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let all = q.isEmpty ? code.sessions : code.sessions.filter { $0.title.lowercased().contains(q) }
+        let shown = showAllCode || !q.isEmpty ? all : Array(all.prefix(Self.codeShown))
+        if q.isEmpty || !all.isEmpty {
+            Section {
+                if q.isEmpty { newCodeRow(code) }
+                ForEach(shown) { codeRow($0, code) }
+                if q.isEmpty && all.count > Self.codeShown {
+                    Button {
+                        withAnimation(.smooth) { showAllCode.toggle() }
+                    } label: {
+                        Text(showAllCode ? "Show fewer" : "Show all \(all.count)")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+            } header: {
+                Text("Code")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(nil)
+            }
+        }
+    }
+
+    private func newCodeRow(_ code: CodeStore) -> some View {
+        let selected = section == .code && code.openId == nil
         return Button {
+            code.newSession()
             section = .code
             close()
         } label: {
@@ -126,11 +183,14 @@ struct ConversationDrawer: View {
                 Image(systemName: "terminal")
                     .font(.body.weight(.medium))
                     .frame(width: 22)
-                Text("Code")
+                Text("New Code session")
                     .font(.body.weight(selected ? .semibold : .medium))
                 Spacer(minLength: 0)
-                if codeRunning {
-                    ThinkingMark(size: 16).accessibilityLabel("A session is working")
+                if code.needsSignIn {
+                    Image(systemName: "lock")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Sign-in needed")
                 }
             }
             .foregroundStyle(.primary)
@@ -144,8 +204,49 @@ struct ConversationDrawer: View {
                 .fill(selected ? Look.bubble : .clear)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 1))
-        .accessibilityLabel("Code")
-        .accessibilityHint("Redstone Code sessions on your PC")
+        .accessibilityLabel("New Code session")
+        .accessibilityHint("Opens an empty Redstone Code window that runs on your PC")
+    }
+
+    private func codeRow(_ s: CodeMeta, _ code: CodeStore) -> some View {
+        let selected = section == .code && s.id == code.openId
+        return Button {
+            code.open(s.id)
+            section = .code
+            close()
+        } label: {
+            HStack(spacing: 10) {
+                Text(s.title)
+                    .lineLimit(1)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+                if s.running {
+                    ThinkingMark(size: 16).accessibilityLabel("Working")
+                }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowSeparator(.hidden)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(selected ? Look.bubble : .clear)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 1))
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { deletingCode = s } label: { Label("Delete", systemImage: "trash") }
+        }
+        .contextMenu {
+            Button {
+                renameText = s.title
+                renamingCode = s
+            } label: { Label("Rename", systemImage: "pencil") }
+            Button(role: .destructive) { deletingCode = s } label: { Label("Delete", systemImage: "trash") }
+        }
+        .accessibilityLabel(s.title)
+        .accessibilityValue(s.running ? "Working" : "")
     }
 
     private func row(_ c: ConversationMeta) -> some View {

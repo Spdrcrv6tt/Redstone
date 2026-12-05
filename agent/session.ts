@@ -8,7 +8,7 @@
 // chat takes the model (LLAMA_ARG_CACHE_RAM), and the transcript on disk can always rebuild it.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   BUDGET,
@@ -120,6 +120,20 @@ export function getSession(id: string): Session | null {
   return s;
 }
 
+/** Stops a session if it's working and removes it, its history and its saved outputs from the PC. */
+export function deleteSession(id: string): boolean {
+  if (!/^[\w-]{8,64}$/.test(id)) return false;
+  const live = sessions.get(id);
+  if (live) {
+    live.stop();
+    live.closeAll();
+    sessions.delete(id);
+  }
+  if (!existsSync(dir(id))) return false;
+  rmSync(dir(id), { recursive: true, force: true });
+  return true;
+}
+
 export function createSession(opts: { cwd?: string; title?: string; think?: Think; model?: string }): Session {
   const cwd = opts.cwd && existsSync(opts.cwd) ? path.resolve(opts.cwd) : path.join(process.env.USERPROFILE || "C:\\", "");
   const now = Date.now();
@@ -222,6 +236,16 @@ export class Session {
     this.meta.updatedAt = Date.now();
     this.save();
     this.emit({ t: "status", status, at: Date.now() });
+  }
+
+  rename(title: string) {
+    this.meta.title = title.replace(/\s+/g, " ").trim().slice(0, 80);
+    this.save();
+  }
+
+  /** Ends every attached stream (the session is being deleted). */
+  closeAll() {
+    this.listeners.clear();
   }
 
   send(text: string) {

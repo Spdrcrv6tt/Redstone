@@ -1,68 +1,119 @@
 import SwiftUI
 
-/// One Redstone Code session: the title and working folder in the glass top bar, messages, replies and tool
-/// rows on the gray page, and the to-do list and composer floating at the bottom.
+/// Redstone Code's screen, laid out like the chat: the glass top bar (chats, the folder or the session's title,
+/// new session, options), the session's messages, replies and tool rows on the gray page (or the greeting of a
+/// new session), and the to-do list and composer floating at the bottom.
 struct CodeSessionView: View {
     @Bindable var code: CodeStore
+    var showsMenuButton = false
+    var openDrawer: () -> Void = {}
     @Environment(SettingsStore.self) private var settings
     @State private var draft = ""
     @State private var barHeight: CGFloat = 0
     @State private var barTop: CGFloat = .infinity
     @State private var awayFromBottom = false
+    @State private var renaming = false
+    @State private var renameText = ""
+    @State private var confirmDelete = false
+
+    /// No session open and none being created: a new session's empty window.
+    private var isHome: Bool { code.openId == nil && code.starting == nil }
 
     var body: some View {
         ZStack {
             Look.canvas.ignoresSafeArea()
-            EmberGlow(intensity: 0.55)
+            EmberGlow(intensity: isHome ? 0.7 : 0.55)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea()
-                .opacity(code.running ? 1 : 0)
+                .opacity(isHome || code.running || code.starting != nil ? 1 : 0)
                 .animation(.smooth(duration: 0.8), value: code.running)
-            thread
+            if isHome {
+                CodeHomeView(code: code)
+                    .padding(.bottom, barHeight)
+                    .transition(.opacity)
+            } else {
+                thread
+            }
         }
+        .animation(.smooth(duration: 0.3), value: isHome)
         .overlay(alignment: .bottom) { bottomBar }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         // A tap when the agent finishes and waits for you.
         .sensoryFeedback(.success, trigger: code.running) { was, now in settings.haptics && was && !now }
+        .alert("Rename session", isPresented: $renaming) {
+            TextField("Title", text: $renameText)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { if let id = code.openId { code.rename(id, to: renameText) } }
+        }
+        .confirmationDialog("Delete this session?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let id = code.openId { code.delete(id) } }
+        } message: {
+            Text("Its history is removed from the PC. Files it changed stay as they are.")
+        }
     }
 
     // MARK: Top bar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            VStack(spacing: 1) {
-                Text(code.openTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(code.displayPath(code.openFolder))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
+        if showsMenuButton {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: openDrawer) { Image(systemName: "line.3.horizontal") }
+                    .accessibilityLabel("Chats")
             }
-            .frame(maxWidth: 240)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+            ToolbarSpacer(.fixed, placement: .topBarLeading)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                if let meta = code.meta {
-                    Section(meta.model ?? "Model") {
-                        if let used = meta.promptTokens, used > 0 {
-                            Text("\(used.formatted()) of 65,536 tokens of context used")
-                        }
-                        Text("Started in \(code.displayPath(meta.startCwd ?? meta.cwd))")
-                    }
+        if code.openId == nil {
+            ToolbarItem(placement: .topBarLeading) {
+                CodeFolderMenu(code: code)
+            }
+        } else {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(code.openTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text(code.displayPath(code.openFolder))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
                 }
+                .frame(maxWidth: 220)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
-                    UIPasteboard.general.string = code.openFolder
-                } label: { Label("Copy folder path", systemImage: "doc.on.doc") }
-                if code.running {
-                    Button(role: .destructive) { code.stop() } label: { Label("Stop", systemImage: "stop.circle") }
-                }
-            } label: { Image(systemName: "ellipsis") }
-                .accessibilityLabel("Session options")
+                    code.newSession()
+                    draft = ""
+                } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("New Code session")
+                    .accessibilityIdentifier("toolbar.newCode")
+                Menu {
+                    if let meta = code.meta {
+                        Section(meta.model ?? "Model") {
+                            if let used = meta.promptTokens, used > 0 {
+                                Text("\(used.formatted()) of \(code.contextLimit.formatted()) tokens of context in use")
+                            }
+                            Text("Started in \(code.displayPath(meta.startCwd ?? meta.cwd))")
+                        }
+                    }
+                    Button {
+                        UIPasteboard.general.string = code.openFolder
+                    } label: { Label("Copy folder path", systemImage: "doc.on.doc") }
+                    Button {
+                        renameText = code.openTitle
+                        renaming = true
+                    } label: { Label("Rename", systemImage: "pencil") }
+                    if code.running {
+                        Button(role: .destructive) { code.stop() } label: { Label("Stop", systemImage: "stop.circle") }
+                    }
+                    Divider()
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("Session options")
+            }
         }
     }
 
@@ -85,7 +136,15 @@ struct CodeSessionView: View {
                             .id(p.id)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
-                    if code.activity != .idle && code.activity != .tool {
+                    // A new session's first message, while the PC sets the session up.
+                    if let first = code.starting {
+                        CodeUserBubble(text: first.text, queued: false)
+                            .padding(.top, 12)
+                            .id(first.id)
+                        CodeWorkingRow(activity: .waiting)
+                            .padding(.top, 22)
+                            .transition(.opacity)
+                    } else if code.activity != .idle && code.activity != .tool {
                         CodeWorkingRow(activity: code.activity)
                             .padding(.top, 22)
                             .transition(.opacity)
@@ -213,8 +272,9 @@ struct CodeSessionView: View {
                     .padding(.horizontal, 12)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            CodeComposer(text: $draft, running: code.running, enabled: !code.needsSignIn && !code.loadingSession) { text in
-                Task { await code.send(text) }
+            CodeComposer(text: $draft, running: code.running, enabled: !code.needsSignIn && !code.loadingSession && code.starting == nil) { text in
+                // From a new session's window the first message creates the session, as in a new chat.
+                if code.openId == nil { Task { await code.start(text) } } else { Task { await code.send(text) } }
             } stop: {
                 code.stop()
             }
