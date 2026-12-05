@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Redstone
 
@@ -104,5 +105,58 @@ final class MarkdownTests: XCTestCase {
         let plain = Speaker.plain("Read **this** [1].\n```js\nconsole.log(1)\n```\nDone")
         XCTAssertFalse(plain.contains("console"))
         XCTAssertTrue(plain.contains("Read this"))
+    }
+}
+
+/// The Live voice protocol (voice/PROTOCOL.md) as the phone speaks it.
+final class LiveProtocolTests: XCTestCase {
+    func testHelloCarriesSettingsAndVoice() throws {
+        let settings = TurnSettings(model: "qwen4:35b-a3b-64k", think: .flag(false), searchMode: "auto", imageTool: true)
+        let hello = LiveHello(conversationId: "0f8c2d1e-aaaa-bbbb-cccc-1234567890ab", settings: settings, voice: "alba")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(hello)) as? [String: Any])
+        XCTAssertEqual(json["t"] as? String, "hello")
+        XCTAssertEqual(json["conversationId"] as? String, "0f8c2d1e-aaaa-bbbb-cccc-1234567890ab")
+        XCTAssertEqual(json["voice"] as? String, "alba")
+        let s = try XCTUnwrap(json["settings"] as? [String: Any])
+        XCTAssertEqual(s["model"] as? String, "qwen4:35b-a3b-64k")
+        XCTAssertEqual(s["think"] as? Bool, false)
+        XCTAssertNil(s["temperature"], "unset settings are left out")
+    }
+
+    func testServerMessagesDecode() throws {
+        func decode(_ json: String) throws -> LiveServerMessage {
+            try JSONDecoder().decode(LiveServerMessage.self, from: Data(json.utf8))
+        }
+        let seg = try decode(#"{"t":"seg","seq":3,"text":"Hi there.","sampleRate":24000}"#)
+        XCTAssertEqual(seg.t, "seg")
+        XCTAssertEqual(seg.seq, 3)
+        XCTAssertEqual(seg.sampleRate, 24_000)
+        let turn = try decode(#"{"t":"turn","turnId":"t1","conversationId":"c1"}"#)
+        XCTAssertEqual(turn.turnId, "t1")
+        XCTAssertEqual(turn.conversationId, "c1")
+        XCTAssertEqual(try decode(#"{"t":"state","s":"hearing"}"#).s, "hearing")
+        XCTAssertEqual(try decode(#"{"t":"endpoint","p":0.97,"waitMs":820}"#).t, "endpoint")
+        XCTAssertEqual(try decode(#"{"t":"error","message":"No."}"#).message, "No.")
+    }
+
+    func testLoudness() {
+        XCTAssertEqual(LiveSession.loudness(0), 0)
+        XCTAssertEqual(LiveSession.loudness(1), 1)
+        XCTAssertGreaterThan(LiveSession.loudness(0.05), LiveSession.loudness(0.005))
+    }
+
+    func testMicrophoneConvertsTo16kMono16Bit() throws {
+        let inFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: 4800))
+        input.frameLength = 4800
+        let samples = try XCTUnwrap(input.floatChannelData?[0])
+        for i in 0..<4800 { samples[i] = 0.5 * sin(Float(i) * 2 * .pi * 440 / 48_000) }
+        let converter = try XCTUnwrap(AVAudioConverter(from: inFormat, to: LiveAudio.wireFormat))
+        let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: LiveAudio.wireFormat, frameCapacity: 1700))
+        XCTAssertTrue(LiveAudio.convert(input, into: output, with: converter))
+        XCTAssertGreaterThan(output.frameLength, 1000)
+        XCTAssertLessThanOrEqual(output.frameLength, 1700)
+        let peak = (0..<Int(output.frameLength)).map { abs(Int(output.int16ChannelData![0][$0])) }.max() ?? 0
+        XCTAssertGreaterThan(peak, 8000, "the tone survives the conversion")
     }
 }

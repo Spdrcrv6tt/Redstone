@@ -124,7 +124,8 @@ final class ChatStore {
 
     /// Back from the background: the stream was cut, so pick the reply up again if it's still running.
     func resume() async {
-        if let id = selectedId { await open(id) }
+        // A Live chat that hasn't had its first reply yet doesn't exist on the server.
+        if let id = selectedId, !messages.isEmpty || conversations.contains(where: { $0.id == id }) { await open(id) }
         await refresh()
     }
 
@@ -189,6 +190,49 @@ final class ChatStore {
     func stop() {
         guard let turn = live?.turnId else { return }
         Task { try? await api.stopTurn(turn) }
+    }
+
+    // MARK: Live
+
+    /// The chat Live talks in: the open one, or a new id that the server creates with the first reply.
+    func beginLive() -> String {
+        if let id = selectedId { return id }
+        let id = UUID().uuidString.lowercased()
+        detach()
+        selectedId = id
+        error = nil
+        return id
+    }
+
+    /// Settings for Live's replies: the chat's model and preferences, without reasoning (spoken replies should
+    /// start right away). Models that can't turn reasoning off get their lightest level.
+    func liveSettings() -> TurnSettings {
+        var s = turnSettings()
+        if let model = currentModel, model.canThink {
+            s.think = model.thinkLevels.contains(.flag(false)) ? .flag(false) : (model.thinkLevels.first ?? .flag(false))
+        } else {
+            s.think = nil
+        }
+        return s
+    }
+
+    /// The server started a Live reply as an ordinary turn: show it like a typed one.
+    func attachLiveTurn(turnId: String, conversationId: String) {
+        if selectedId != conversationId {
+            selectedId = conversationId
+            messages = cache.messages(conversationId)
+        }
+        error = nil
+        sendCount += 1
+        detach()
+        consume(api.attachTurn(turnId, from: 0), conversationId: conversationId, turnId: turnId)
+    }
+
+    /// Live ended. If nothing was said in a new chat, go back to a plain new chat.
+    func endLive(_ conversationId: String) {
+        guard selectedId == conversationId, messages.isEmpty, live == nil,
+              !conversations.contains(where: { $0.id == conversationId }) else { return }
+        selectedId = nil
     }
 
     // MARK: Chat list

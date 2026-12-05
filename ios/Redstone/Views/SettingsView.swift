@@ -68,6 +68,9 @@ struct SettingsView: View {
                             Text("\(v.name)\(v.quality == .premium ? ", premium" : v.quality == .enhanced ? ", enhanced" : "")").tag(v.identifier)
                         }
                     }
+                    Picker("Live voice", selection: $settings.liveVoice) {
+                        ForEach(LiveSession.voices, id: \.self) { Text($0.capitalized).tag($0) }
+                    }
                 }
 
                 Section("Account") {

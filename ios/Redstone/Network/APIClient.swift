@@ -36,6 +36,8 @@ protocol RedstoneAPI: AnyObject, Sendable {
     func stopTurn(_ id: String) async throws
     /// Authenticated GET of an image or file the server serves (relative paths resolve against the server).
     func data(for path: String) async throws -> Data
+    /// An authenticated WebSocket request (https becomes wss), or nil when there is no server (demo).
+    func socketRequest(_ path: String) -> URLRequest?
 }
 
 final class LiveAPI: RedstoneAPI, @unchecked Sendable {
@@ -165,6 +167,15 @@ final class LiveAPI: RedstoneAPI, @unchecked Sendable {
 
     func data(for path: String) async throws -> Data {
         try await send(request(path))
+    }
+
+    func socketRequest(_ path: String) -> URLRequest? {
+        guard var parts = URLComponents(url: url(path), resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = parts.scheme == "http" ? "ws" : "wss"
+        guard let socketURL = parts.url else { return nil }
+        var req = URLRequest(url: socketURL)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return req
     }
 
     /// NDJSON over a long-lived request. Blank lines are heartbeats.

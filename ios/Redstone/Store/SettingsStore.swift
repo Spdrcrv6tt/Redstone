@@ -16,6 +16,11 @@ final class SettingsStore {
         didSet { UserDefaults.standard.set(voiceIdentifier, forKey: "voice") }
     }
 
+    /// The server voice Live speaks with.
+    var liveVoice: String {
+        didSet { UserDefaults.standard.set(liveVoice, forKey: "liveVoice") }
+    }
+
     @ObservationIgnored private var api: RedstoneAPI?
     @ObservationIgnored private var uploadTask: Task<Void, Never>?
     @ObservationIgnored private var applyingRemote = false
@@ -31,6 +36,7 @@ final class SettingsStore {
         }
         haptics = d.object(forKey: "haptics") as? Bool ?? true
         voiceIdentifier = d.string(forKey: "voice")
+        liveVoice = d.string(forKey: "liveVoice") ?? "alba"
     }
 
     func connect(_ api: RedstoneAPI) async {

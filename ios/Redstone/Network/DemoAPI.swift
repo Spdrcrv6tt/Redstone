@@ -127,6 +127,8 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
 
     func stopTurn(_ id: String) async throws {}
 
+    func socketRequest(_ path: String) -> URLRequest? { nil }
+
     func data(for path: String) async throws -> Data {
         // A painted stand-in for generated images and photos.
         let size = CGSize(width: 864, height: 672)
