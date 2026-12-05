@@ -34,3 +34,6 @@ export const RG =
 export const MAX_TOOL_OUTPUT = 24_000;
 /** Steps (model calls) one user message may take before the agent stops and reports. */
 export const MAX_STEPS = 120;
+
+/** Reasoning (characters, about 6K tokens or a minute) allowed in one step before it must act. */
+export const THINK_LIMIT = Number(process.env.REDSTONE_CODE_THINK_LIMIT || 24_000);

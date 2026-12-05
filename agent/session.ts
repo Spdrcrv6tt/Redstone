@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { CONTEXT, DATA, KEEP_ALIVE, MAX_STEPS, MODEL, OLLAMA } from "./config.ts";
+import { CONTEXT, DATA, KEEP_ALIVE, MAX_STEPS, MODEL, OLLAMA, THINK_LIMIT } from "./config.ts";
 import { COMPACT_PROMPT, systemPrompt } from "./prompt.ts";
 import { IMPLS, TOOL_DEFS, type Todo } from "./tools.ts";
 
@@ -238,21 +238,35 @@ export class Session {
         session.screen = v;
       },
     };
+    let nudges = 0;
     for (let step = 0; step < MAX_STEPS; step++) {
       if (signal.aborted) return;
       if ((this.meta.promptTokens ?? 0) > CONTEXT * 0.75) await this.compact(signal);
 
       const started = Date.now();
       const reply = await this.chat(this.history, signal, true);
-      this.meta.promptTokens = (reply.promptTokens ?? 0) + (reply.tokens ?? 0);
+      if (reply.promptTokens !== undefined) this.meta.promptTokens = reply.promptTokens + (reply.tokens ?? 0);
       const assistant: Msg = { role: "assistant", content: reply.text };
-      if (reply.thinking) assistant.thinking = reply.thinking;
+      // Only the end of long reasoning is kept: it's the conclusion that matters, and it all costs context.
+      if (reply.thinking) assistant.thinking = reply.thinking.length > 4000 ? `...${reply.thinking.slice(-4000)}` : reply.thinking;
       if (reply.calls.length) assistant.tool_calls = reply.calls;
       this.history.push(assistant);
       this.partial = { text: "", thinking: "" };
       if (reply.text || reply.thinking)
         this.emit({ t: "assistant", text: reply.text, thinking: reply.thinking || undefined, ms: Date.now() - started, tokens: reply.tokens, tps: reply.tps, at: Date.now() });
       this.save();
+      if (!reply.calls.length && !reply.text) {
+        // Thought without acting (cut off, or ran out of room). Push it to act, twice at most.
+        if (nudges++ < 2) {
+          this.history.push({
+            role: "user",
+            content: "[Redstone Code, not from John] You've been thinking a long time without acting. Stop deliberating: make the next tool call now, or give John your answer with what you know so far.",
+          });
+          continue;
+        }
+        this.emit({ t: "error", message: "The model kept thinking without acting, so this stopped. Send a message to steer it.", at: Date.now() });
+        return;
+      }
       if (!reply.calls.length) return;
 
       for (const call of reply.calls) {
@@ -310,11 +324,15 @@ export class Session {
     };
     if (withTools) body.tools = TOOL_DEFS;
     if (this.meta.think !== undefined) body.think = this.meta.think;
+    // A small model can spiral: minutes of reasoning and no action. Past the limit, cut it off (the loop then
+    // tells it to act).
+    const cut = new AbortController();
+    let overthought = false;
     const res = await fetch(`${OLLAMA}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal,
+      signal: AbortSignal.any([signal, cut.signal]),
     });
     if (!res.ok || !res.body) throw new Error((await res.text().catch(() => "")).slice(0, 300) || `Ollama answered ${res.status}`);
     let text = "";
@@ -327,8 +345,20 @@ export class Session {
     const decoder = new TextDecoder();
     let buf = "";
     for (;;) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (overthought && !signal.aborted) break;
+        throw e;
+      }
+      const { done, value } = chunk;
       if (done) break;
+      if (!overthought && !text && !calls.length && thinking.length > THINK_LIMIT) {
+        overthought = true;
+        cut.abort();
+        continue;
+      }
       buf += decoder.decode(value, { stream: true });
       let nl: number;
       while ((nl = buf.indexOf("\n")) >= 0) {
@@ -363,7 +393,7 @@ export class Session {
         }
       }
     }
-    return { text: text.trim(), thinking: thinking.trim(), calls, promptTokens, tokens, tps };
+    return { text: text.trim(), thinking: thinking.trim(), calls, promptTokens, tokens, tps, overthought };
   }
 
   /** Near the context limit: replace the history with a summary written by the model. */
