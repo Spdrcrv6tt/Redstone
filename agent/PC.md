@@ -28,16 +28,28 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
   - Preview to look at: `openscad -o preview.png --imgsize=1200,900 --autocenter --viewall --colorscheme=Tomorrow part.scad`,
     then `read preview.png`. Add `--camera=<tx,ty,tz,rx,ry,rz,d>` for other angles. Check every model visually
     before calling it done.
-- **Blender 4.5** (organic shapes, scenes, renders, format conversion):
-  `"/c/Program Files/Blender Foundation/Blender 4.5/blender.exe" -b -P script.py` runs a Python script headless
-  (bpy). Export STL/OBJ/GLB from the script. Renders use the GPU: run them through the hub with `--vram 4`, use
-  the Workbench engine for quick previews.
+- **Blender 4.5** (organic shapes, scenes, format conversion):
+  `"/c/Program Files/Blender Foundation/Blender 4.5/blender.exe" -b --factory-startup -P script.py` runs a Python
+  script headless (bpy). Modeling and export (STL/OBJ/GLB) use only the CPU. Start the script by clearing the
+  default scene. For a picture of the result, don't render in Blender (the GPU is usually full): preview the
+  exported STL with OpenSCAD (below). If John asks for a real render, use Cycles on the CPU
+  (`scene.cycles.device = 'CPU'`, 32 samples, 1280x720) through the hub with `--mem 8`.
+- **Preview any STL** (from Blender, downloads, anywhere): write `import("model.stl");` into view.scad and run
+  `openscad -o view.png --imgsize=1200,900 --autocenter --viewall view.scad`, then `read view.png`.
 - **Python CAD** (build123d / CadQuery) isn't installed; make a venv with uv and `pip install build123d` if a
   task needs real fillets and B-rep solids.
 - **3D printing**: Flashforge Adventurer 5M. Slice with portable OrcaSlicer 2.5.1 in `D:\Downloads\OrcaSlicer_2.5.1`
   and John's AD5M profile; the exact CLI and the required thumbnail step are in the memory note
   `reference_3d_printing.md`. Never send anything to the printer without asking John.
 - **PCBs**: KiCad 10 portable in `D:\Downloads\KiCad_10.0.8`; read `reference_kicad10.md` first.
+
+## Documents
+- **PDF**: write an HTML page (CSS for layout and print sizing: `@page { size: letter; margin: 0.5in }`), then
+  `"/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --no-pdf-header-footer --print-to-pdf="C:\\full\\path\\out.pdf" "file:///C:/full/path/page.html"`.
+  To check it, screenshot the HTML (`node ~/Nord/tools/shot.mjs file:///C:/full/path/page.html C:\\full\\path\\check`)
+  and read the PNG.
+- Word, Excel, PowerPoint files: make a venv with uv and `pip install python-docx openpyxl python-pptx` as needed.
+- Web pages you build: check them with `shot.mjs` (above) and look at the PNGs before saying they're done.
 
 ## Images
 - AI images: ComfyUI (FLUX, Z-Image) in `D:\Downloads\ComfyUI_windows_portable`, API at http://127.0.0.1:8188 when
