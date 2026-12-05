@@ -141,6 +141,8 @@ export interface ChatRequest {
   systemPrompt?: string;
   displayName?: string;
   debug?: boolean;
+  /** Live voice: replies are spoken aloud. */
+  spoken?: boolean;
 }
 
 /** NDJSON events streamed from /api/chat. */
@@ -193,6 +195,7 @@ export interface TurnSettings {
   systemPrompt?: string;
   displayName?: string;
   debug?: boolean;
+  spoken?: boolean;
 }
 
 export type TurnAction =

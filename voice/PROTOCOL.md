@@ -1,0 +1,56 @@
+# Redstone Live voice protocol
+
+Live mode is a spoken conversation with the chat model. The phone records and plays audio; the PC does
+everything else: hearing (speech-to-text), deciding when you have finished talking, the reply, and the
+voice. Every exchange is also an ordinary chat turn, so it shows up in the conversation like typed text.
+
+```
+iPhone ── wss /api/voice/live ──> Next server (auth, proxy) ──> voice worker (Python, 127.0.0.1:3010)
+                                        ^                              |
+                                        └── /api/voice, /api/conversations/:id/turns (as the user)
+```
+
+## Connection
+
+`GET wss://<server>/api/voice/live` with `Authorization: Bearer <token>` (the same token the app uses for
+the API). One socket per Live session. Text frames are JSON; binary frames are audio.
+
+## Phone to server
+
+| Message | When |
+|---|---|
+| `{"t":"hello","conversationId":"<id>","settings":{…},"voice":"alba"}` | First message. `conversationId` is the open chat, or a new lowercase UUID for a new chat (the server creates it on the first reply). `settings` is the same object the app sends with a turn (`model`, `displayName`, `systemPrompt`, `searchMode`, `imageTool`, `temperature`, `numCtx`, `think`); the server adds `spoken: true`. Live sends `think: false` unless the user picked otherwise. |
+| binary | Microphone audio: 16-bit little-endian PCM, mono, 16 kHz, any frame size (20 to 40 ms is ideal). Echo-cancelled on the phone (voice processing), so the server keeps listening while it talks. Send continuously while not muted, including while the reply plays. |
+| `{"t":"played","seq":N}` | Segment `N` finished playing on the phone. Used to know what you actually heard if you interrupt. |
+| `{"t":"mute","on":true}` / `false` | Mute toggled. While muted, send no audio; the server drops anything half-heard. |
+| `{"t":"interrupt"}` | The user tapped to cut the reply off. |
+| `{"t":"end"}` | Leaving Live. The server stops any reply in progress and closes. |
+
+## Server to phone
+
+| Message | Meaning |
+|---|---|
+| `{"t":"ready"}` | Hello accepted; models loaded. Start sending audio. |
+| `{"t":"state","s":"listening"}` | Waiting for you to talk. Other states: `hearing` (you are talking), `thinking` (you finished; the reply is being written), `speaking` (reply audio is going out). |
+| `{"t":"endpoint","p":0.97,"waitMs":820}` | Diagnostic: the server judged a pause. `p` is the chance you were done; `waitMs` is how long it waits for more before sending. The phone may ignore it. |
+| `{"t":"user","text":"…"}` | The final, cleaned-up transcript of what you said. Replace any live partial text with it. |
+| `{"t":"turn","turnId":"…","conversationId":"…"}` | The reply started as a normal chat turn. Attach the chat view to it (`GET /api/turns/:id?from=0`) so the user message and reply show up as usual. |
+| `{"t":"seg","seq":N,"text":"…","sampleRate":24000}` | A sentence of the reply is about to play. The binary frames that follow are its audio: 16-bit little-endian PCM, mono, at `sampleRate`. Binary frames always belong to the latest `seg`. |
+| `{"t":"seg_end","seq":N}` | No more audio for segment `N`. Send `played` when its audio finishes playing. |
+| `{"t":"flush"}` | Stop playback immediately and drop queued audio (you interrupted). |
+| `{"t":"turn_end"}` | The reply is complete and all of its audio has been sent. |
+| `{"t":"error","message":"…"}` | Show it. The socket may close after it. |
+
+## Behaviour
+
+- **Hearing:** Silero VAD finds speech; Parakeet TDT 0.6B v3 transcribes it with punctuation and casing.
+- **When to send:** at every pause the server asks two things: Smart Turn v3.2 (from the sound: intonation,
+  trailing off) and the chat model itself, with the whole conversation in front of it, for the chance you
+  are done. The combined chance sets the wait: about 0.8 s after a finished sentence, up to 12 s after
+  "uhhh and…". Talking again inside the wait just continues the same message.
+- **Transcript:** before sending, the chat model cleans the transcript with the conversation as context:
+  recognizer mistakes in names and terms, punctuation, hyphens, numbers, fillers.
+- **Reply:** a normal turn with `spoken: true` (a spoken-style prompt). Text is spoken sentence by sentence
+  as it streams, in a local neural voice (Kyutai Pocket TTS).
+- **Interrupting:** talking over the reply stops it within a few hundred ms (`flush`), the stored reply is
+  cut to what was actually played, and what you said becomes the next message.

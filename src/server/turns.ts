@@ -55,7 +55,7 @@ function emitTo(t: Turn, e: TurnEvent) {
   for (const l of t.listeners) l(e);
 }
 
-async function toRequestMessages(messages: Message[], vision: boolean): Promise<ChatRequestMessage[]> {
+export async function toRequestMessages(messages: Message[], vision: boolean): Promise<ChatRequestMessage[]> {
   return Promise.all(
     messages.map(async (m) => {
       if (m.role === "assistant") return { role: "assistant" as const, content: m.content };

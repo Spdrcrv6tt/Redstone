@@ -2,31 +2,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth } from "@/server/auth/guard";
 import { startTurn, TurnError } from "@/server/turns";
 import { turnStream } from "@/server/ndjson";
-import type { ImageAspect, SearchMode, ThinkLevel, TurnRequest, TurnSettings } from "@/lib/types";
+import { parseSettings } from "@/server/settings";
+import type { ImageAspect, TurnRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 900;
 
-const THINK: ThinkLevel[] = [false, true, "low", "medium", "high", "xhigh", "max"];
-const SEARCH: SearchMode[] = ["auto", "always", "off"];
 const ASPECTS: ImageAspect[] = ["square", "portrait", "landscape", "wide", "ultrawide"];
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
-
-function parseSettings(s: Record<string, unknown> | undefined): TurnSettings | string {
-  if (!s || typeof s.model !== "string" || !s.model) return "A model is required.";
-  return {
-    model: s.model,
-    think: THINK.includes(s.think as ThinkLevel) ? (s.think as ThinkLevel) : undefined,
-    searchMode: SEARCH.includes(s.searchMode as SearchMode) ? (s.searchMode as SearchMode) : "auto",
-    imageTool: s.imageTool !== false,
-    temperature: typeof s.temperature === "number" && s.temperature >= 0 && s.temperature <= 2 ? s.temperature : undefined,
-    numCtx: typeof s.numCtx === "number" && s.numCtx >= 2048 && s.numCtx <= 1_048_576 ? Math.round(s.numCtx) : undefined,
-    systemPrompt: str(s.systemPrompt, 20_000) || undefined,
-    displayName: str(s.displayName, 80) || undefined,
-    debug: s.debug === true,
-  };
-}
 
 function parse(body: unknown): TurnRequest | string {
   if (!body || typeof body !== "object") return "Invalid request body.";

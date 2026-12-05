@@ -3,22 +3,36 @@ import { readFileSync, statSync } from "fs";
 import path from "path";
 
 /**
- * The fixed part of the system prompt (how Redstone talks, formats and writes code) lives in
- * config/voice.md, read at request time, so it can be tuned without a rebuild or a service restart.
- * The file is re-read only when its modified time changes.
+ * Prompt text that lives in config/*.md so it can be tuned without a rebuild or restart: each file is
+ * re-read when its modified time changes.
  */
-const FILE = path.join(/*turbopackIgnore: true*/ process.cwd(), "config", "voice.md");
-let cache: { mtime: number; text: string } | null = null;
+const cache = new Map<string, { mtime: number; text: string }>();
 
-export function voice(): string {
+function configText(name: string, fallback: string): string {
+  const file = path.join(/*turbopackIgnore: true*/ process.cwd(), "config", name);
   try {
-    const mtime = statSync(/*turbopackIgnore: true*/ FILE).mtimeMs;
-    if (!cache || cache.mtime !== mtime) {
-      cache = { mtime, text: readFileSync(/*turbopackIgnore: true*/ FILE, "utf8").replace(/^﻿/, "").trim() };
-    }
-    return cache.text;
+    const mtime = statSync(/*turbopackIgnore: true*/ file).mtimeMs;
+    const hit = cache.get(name);
+    if (hit && hit.mtime === mtime) return hit.text;
+    const text = readFileSync(/*turbopackIgnore: true*/ file, "utf8").replace(/^\uFEFF/, "").trim();
+    cache.set(name, { mtime, text });
+    return text;
   } catch {
-    // Missing or unreadable: keep the last good copy rather than dropping the voice mid-session.
-    return cache?.text ?? "Write in Markdown.";
+    return cache.get(name)?.text ?? fallback;
   }
+}
+
+/** How Redstone talks in text chats. */
+export function voice(): string {
+  return configText("voice.md", "Write in Markdown.");
+}
+
+/** Added in Live mode, where every reply is read aloud. */
+export function spokenVoice(): string {
+  return configText("voice-spoken.md", "This is a live voice conversation. Your reply is read aloud, so answer briefly in plain spoken sentences with no Markdown.");
+}
+
+/** Live mode's turn check and transcript clean-up instructions. */
+export function liveText(name: "live-turn.md" | "live-clean.md", fallback: string): string {
+  return configText(name, fallback);
 }

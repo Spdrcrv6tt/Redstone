@@ -1,5 +1,5 @@
 import "server-only";
-import { voice } from "./voice";
+import { spokenVoice, voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
 import { imageSearch, readPage, webSearch } from "./web";
@@ -87,7 +87,7 @@ const TOOL_DEFS = {
   },
 } as const;
 
-type ToolName = keyof typeof TOOL_DEFS;
+export type ToolName = keyof typeof TOOL_DEFS;
 
 function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: ToolName[], preSearch: Source[] | null): string {
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
@@ -97,13 +97,16 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
     req.displayName?.trim() ? `The user's name is ${req.displayName.trim()}.` : "",
     "",
     voice(),
+    ...(req.spoken ? ["", spokenVoice()] : []),
   ];
   if (tools.length) {
     lines.push("", "Tools:");
     if (tools.includes("web_search"))
       lines.push(
         "- web_search: search before answering anything that may have changed since your training data, and for exact versions, APIs, prices, schedules or news. Search again with a better query if results are weak.",
-        "- Cite web facts inline with the bracketed number of the result you used, like [2]. Numbers continue across searches in the same reply. Never invent a source."
+        req.spoken
+          ? "- When a fact comes from a search, name the source in passing (\"according to Reuters\"), never as a bracketed number. Never invent a source."
+          : "- Cite web facts inline with the bracketed number of the result you used, like [2]. Numbers continue across searches in the same reply. Never invent a source."
       );
     if (tools.includes("read_page")) lines.push("- read_page: open a URL the user gives you, or a result whose snippet is too thin.");
     if (tools.includes("image_search")) lines.push("- image_search: show real photos when the user wants to see what something looks like.");
@@ -165,15 +168,46 @@ function parseArgs(call: OllamaToolCall): Record<string, unknown> {
 const str = (v: unknown, max = 2000) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 let toolSeq = 0;
 
+export function toolsFor(req: ChatRequest, model: ModelInfo): ToolName[] {
+  const canTools = model.capabilities.includes("tools");
+  const tools: ToolName[] = [];
+  if (canTools && req.searchMode !== "off") tools.push("web_search", "read_page", "image_search");
+  if (canTools && req.imageTool) tools.push("generate_image");
+  return tools;
+}
+
+export function toolDefs(tools: ToolName[]) {
+  return tools.map((t) => TOOL_DEFS[t]);
+}
+
+/**
+ * The system prompt, trimmed history and Ollama options for a reply. Live voice builds its turn checks
+ * from the same prompt, so Ollama can reuse the cached conversation prefix for them and for the reply.
+ */
+export function preparePrompt(req: ChatRequest, model: ModelInfo, tools: ToolName[], preSearch: Source[] | null) {
+  const system = systemPrompt(req, model, tools, preSearch);
+  const ctx = req.numCtx || model.contextLength || 8192;
+  const history: OllamaMessage[] = req.messages.map((m) => ({
+    role: m.role,
+    content: m.content,
+    ...(m.images?.length && model.capabilities.includes("vision") ? { images: m.images } : {}),
+  }));
+  const fit = fitToContext(system, history, ctx, tools.length * 120);
+  const messages: OllamaMessage[] = [{ role: "system", content: system }, ...fit.kept];
+  const think: ThinkLevel | undefined =
+    model.capabilities.includes("thinking") && req.think !== undefined ? req.think : undefined;
+  const options: Record<string, unknown> = { num_predict: 32_768 };
+  if (typeof req.temperature === "number") options.temperature = req.temperature;
+  if (req.numCtx) options.num_ctx = req.numCtx;
+  return { system, ctx, fit, messages, think, options };
+}
+
 export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal): Promise<void> {
   const started = Date.now();
   const model = await getModel(req.model);
   if (!model) throw new Error(`The model "${req.model}" isn't installed in Ollama.`);
 
-  const canTools = model.capabilities.includes("tools");
-  const tools: ToolName[] = [];
-  if (canTools && req.searchMode !== "off") tools.push("web_search", "read_page", "image_search");
-  if (canTools && req.imageTool) tools.push("generate_image");
+  const tools = toolsFor(req, model);
 
   const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
   let preSearch: Source[] | null = null;
@@ -189,21 +223,7 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
     }
   }
 
-  const system = systemPrompt(req, model, tools, preSearch);
-  const ctx = req.numCtx || model.contextLength || 8192;
-  const history: OllamaMessage[] = req.messages.map((m) => ({
-    role: m.role,
-    content: m.content,
-    ...(m.images?.length && model.capabilities.includes("vision") ? { images: m.images } : {}),
-  }));
-  const fit = fitToContext(system, history, ctx, tools.length * 120);
-  const messages: OllamaMessage[] = [{ role: "system", content: system }, ...fit.kept];
-
-  const think: ThinkLevel | undefined =
-    model.capabilities.includes("thinking") && req.think !== undefined ? req.think : undefined;
-  const options: Record<string, unknown> = { num_predict: 32_768 };
-  if (typeof req.temperature === "number") options.temperature = req.temperature;
-  if (req.numCtx) options.num_ctx = req.numCtx;
+  const { system, ctx, fit, messages, think, options } = preparePrompt(req, model, tools, preSearch);
 
   const debug: DebugInfo = {
     model: req.model,
@@ -231,7 +251,7 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
       keep_alive: config.keepAlive,
       options,
       ...(think !== undefined ? { think } : {}),
-      ...(tools.length && !finalStep ? { tools: tools.map((t) => TOOL_DEFS[t]) } : {}),
+      ...(tools.length && !finalStep ? { tools: toolDefs(tools) } : {}),
     };
 
     let content = "";

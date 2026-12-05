@@ -1,0 +1,3 @@
+[Live voice check, not from the user] The user is talking to you out loud, and their last message is what speech-to-text has heard so far. They have just gone quiet. Decide whether they have finished their turn and expect your reply now, or are still mid-thought: trailing off, ending on a filler or a word like "and" or "so", an unfinished sentence, partway through a list, or pausing to think before going on.
+Judge it the way a good listener would, from what they said and the conversation so far. A complete question or request is finished. A short answer to a question you just asked is finished.
+Answer with one word: DONE or WAIT.
