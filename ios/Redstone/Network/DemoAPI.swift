@@ -63,12 +63,9 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
             ]),
             ("c4", "Two children, one a Tuesday boy", [
                 Message(id: "m7", role: "user", content: "I have two children. At least one is a boy born on a Tuesday. What's the probability both are boys?", createdAt: now - 10_800_000),
-                Message(id: "m8", role: "assistant", content: "**13/27**, a little under one half.
-
-Of the 196 equally likely sex-and-weekday pairs, 27 include a Tuesday boy, and 13 of those are two boys. Knowing the day makes the boy more specific, which pulls the answer from 1/3 toward 1/2.", createdAt: now - 10_790_000, model: "qwen4:35b-a3b-64k",
+                Message(id: "m8", role: "assistant", content: "**13/27**, a little under one half.\n\nOf the 196 equally likely sex-and-weekday pairs, 27 include a Tuesday boy, and 13 of those are two boys. Knowing the day makes the boy more specific, which pulls the answer from 1/3 toward 1/2.", createdAt: now - 10_790_000, model: "qwen4:35b-a3b-64k",
                         tools: [ToolEvent(id: "p1", name: "run_python", label: "from fractions import Fraction", status: "done", code: tuesday,
-                                          run: PythonRun(stdout: "13 27 13/27
-", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 140))],
+                                          run: PythonRun(stdout: "13 27 13/27\n", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 140))],
                         stats: TurnStats(promptTokens: 2210, tokensPerSecond: 96, firstTokenMs: 640, contextLength: 131072)),
             ]),
             ("c3", "Lighthouse at dusk", [
