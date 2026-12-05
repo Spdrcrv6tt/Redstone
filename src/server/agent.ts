@@ -1,4 +1,5 @@
 import "server-only";
+import { voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
 import { imageSearch, readPage, webSearch } from "./web";
@@ -95,14 +96,7 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
     `Today is ${today}.`,
     req.displayName?.trim() ? `The user's name is ${req.displayName.trim()}.` : "",
     "",
-    "Write in Markdown. Use headings, lists and tables only when they make the answer easier to read.",
-    "",
-    "Code:",
-    "- Write complete, working code. Do not leave placeholders like `...` or `// rest unchanged` unless the user asks for a snippet.",
-    "- Put every file in its own fenced block and name the language on the fence. When the code belongs in a file, put its path after the language, for example ```ts src/lib/math.ts",
-    "- When you change code the user gave you, return the whole updated file if it is under about 300 lines; otherwise return each changed function in full with enough surrounding context to place it.",
-    "- Explain non-obvious decisions briefly after the code, not before it.",
-    "- If something is ambiguous, state the assumption you made instead of asking, unless the choice would change the design.",
+    voice(),
   ];
   if (tools.length) {
     lines.push("", "Tools:");
