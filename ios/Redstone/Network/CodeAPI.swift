@@ -52,6 +52,9 @@ enum CodeResponse {
         case 404:
             // Cloudflare never answers a missing sign-in with 404: the server itself has no Code API yet.
             return .failed(message ?? "This Redstone server doesn't have Redstone Code yet. It needs the latest server update.")
+        case 405:
+            // An older server without this action (rename, delete), not a sign-in problem.
+            return .failed(message ?? "This needs the latest Redstone server update.")
         case 400..<500 where !isJSON:
             return .signIn
         case 500..<600 where !isJSON:

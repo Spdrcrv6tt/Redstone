@@ -226,6 +226,7 @@ final class CodeAccessTests: XCTestCase {
         XCTAssertEqual(judge(404, "text/html; charset=utf-8", "<html>404</html>"),
                        .failed("This Redstone server doesn't have Redstone Code yet. It needs the latest server update."),
                        "an older server, not a sign-in: no sign-in loop")
+        XCTAssertEqual(judge(405, nil), .failed("This needs the latest Redstone server update."), "an action the server doesn't have yet")
     }
 
     func testCookieMustBeForTheServerHost() {
