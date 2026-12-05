@@ -85,6 +85,12 @@ class Session:
         self.reset_utterance()
         self.reply: Reply | None = None
         self.carry = ""  # words from a reply that was cut off before it started
+        # Diagnostics: what the phone actually sent.
+        self.audio_bytes = 0
+        self.audio_msgs = 0
+        self.peak = 0.0
+        self.max_p = 0.0
+        self.last_report = time.monotonic()
 
     # ---- utterance state ----
     def reset_utterance(self) -> None:
@@ -171,10 +177,26 @@ class Session:
             return False
         return True
 
+    def audio_report(self, why: str) -> None:
+        log(
+            f"audio {why}: {self.audio_msgs} frames, {self.audio_bytes / 32000:.1f}s at 16 kHz, "
+            f"peak {self.peak:.3f}, best speech chance {self.max_p:.2f}, muted={self.muted}, hello={'yes' if self.settings else 'no'}"
+        )
+
     def on_audio(self, data: bytes) -> None:
+        self.audio_msgs += 1
+        self.audio_bytes += len(data)
+        if self.audio_msgs == 1:
+            log(f"first audio frame: {len(data)} bytes")
+        now = time.monotonic()
+        if now - self.last_report > 10:
+            self.last_report = now
+            self.audio_report("so far")
         if self.muted or not self.settings:
             return
         x = np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+        if len(x):
+            self.peak = max(self.peak, float(np.max(np.abs(x))))
         buf = np.concatenate([self.leftover, x])
         n = len(buf) // FRAME
         for i in range(n):
@@ -183,6 +205,7 @@ class Session:
 
     def on_frame(self, f: np.ndarray) -> None:
         p = self.vad(f)
+        self.max_p = max(self.max_p, p)
         voiced, silent = p >= SPEECH_P, p < SILENCE_P
 
         if self.utt is None:
@@ -635,6 +658,8 @@ async def handle(ws: ServerConnection, eng: Engines, http: aiohttp.ClientSession
                     msg = json.loads(message)
                 except json.JSONDecodeError:
                     continue
+                if msg.get("t") != "played" and msg.get("t") != "playing":
+                    log(f"phone: {json.dumps(msg)[:200]}")
                 if not await s.on_text(msg):
                     break
     except ConnectionClosed:
@@ -643,7 +668,8 @@ async def handle(ws: ServerConnection, eng: Engines, http: aiohttp.ClientSession
         s.drop_pending()
         if s.reply:
             await s.reply.interrupt("closed")
-        log("session closed")
+        s.audio_report("total")
+        log(f"session closed ({ws.close_code} {ws.close_reason!r})")
 
 
 def check_request(connection, request):

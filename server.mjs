@@ -4,9 +4,9 @@
 // /api/voice/live are authenticated with the same token as the API and piped to the voice worker
 // (voice/worker.py), which this process starts, watches and restarts. Everything else goes to Next.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, statSync, renameSync } from "node:fs";
+import { createWriteStream, existsSync, renameSync, statSync, watch } from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -88,9 +88,32 @@ function startWorker() {
   });
 }
 
+/** The venv's python.exe is a launcher with the real interpreter as its child, so kill the whole tree. */
+function killWorker() {
+  if (!worker?.pid) return;
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(worker.pid), "/T", "/F"], { windowsHide: true });
+  else worker.kill();
+}
+
 function stopWorker() {
   stopping = true;
-  if (worker) worker.kill();
+  killWorker();
+}
+
+// Editing the worker's code restarts it (no service restart, so no admin step).
+let reloadTimer;
+try {
+  watch(path.join(dir, "voice"), (_event, file) => {
+    if (!file || !String(file).endsWith(".py")) return;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => {
+      console.log(`[voice] ${file} changed; restarting the worker`);
+      restarts = -1;
+      killWorker();
+    }, 1500);
+  });
+} catch {
+  /* no live reload */
 }
 for (const sig of ["SIGINT", "SIGTERM", "SIGBREAK"]) {
   process.on(sig, () => {
