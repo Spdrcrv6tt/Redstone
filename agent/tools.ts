@@ -1,7 +1,7 @@
 // Redstone Code tools. Same shape as Claude Code's: a shell, line-numbered reads, exact-text edits,
 // ripgrep search, a visible to-do list. Paths are resolved against the session's working directory.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, promises as fs } from "node:fs";
+import { existsSync, promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
 import { BASH, MAX_TOOL_OUTPUT, RG } from "./config.ts";
 import { blockedCommand, blockedPath } from "./guard.ts";
@@ -37,6 +37,17 @@ export function clip(text: string, max = MAX_TOOL_OUTPUT): string {
   const head = Math.floor(max * 0.4);
   const tail = max - head;
   return `${text.slice(0, head)}\n\n[... ${text.length - max} characters cut ...]\n\n${text.slice(-tail)}`;
+}
+
+/** One spelling per file for the read-before-edit check: Windows has short (JOHNMC~1) and long names, any case. */
+function fileKey(p: string): string {
+  let full = path.resolve(p);
+  try {
+    full = realpathSync.native(full);
+  } catch {
+    /* not there yet: a new file */
+  }
+  return process.platform === "win32" ? full.toLowerCase() : full;
 }
 
 function resolve(ctx: ToolContext, p: string): string {
@@ -183,7 +194,7 @@ async function read(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const offset = Math.max(1, Math.floor(num(args.offset, 1)));
   const limit = Math.max(1, Math.floor(num(args.limit, 2000)));
   const slice = lines.slice(offset - 1, offset - 1 + limit);
-  ctx.seen.set(p, stat.mtimeMs);
+  ctx.seen.set(fileKey(p), stat.mtimeMs);
   const body = slice.map((l, i) => `${offset + i}\t${l.length > 2000 ? l.slice(0, 2000) + " [line cut]" : l}`).join("\n");
   const more = offset - 1 + slice.length < lines.length ? `\n[${lines.length - (offset - 1 + slice.length)} more lines; read on with offset ${offset + slice.length}]` : "";
   return { ok: true, output: clip(body || "(empty file)") + more, meta: { path: p, lines: lines.length } };
@@ -191,7 +202,7 @@ async function read(args: Record<string, unknown>, ctx: ToolContext): Promise<To
 
 async function mustHaveRead(p: string, ctx: ToolContext): Promise<string | null> {
   if (!existsSync(p)) return null;
-  const seen = ctx.seen.get(p);
+  const seen = ctx.seen.get(fileKey(p));
   if (seen === undefined) return `Read ${p} before changing it.`;
   const now = (await fs.stat(p)).mtimeMs;
   if (Math.abs(now - seen) > 1) return `${p} changed since you read it. Read it again before changing it.`;
@@ -211,7 +222,7 @@ async function write(args: Record<string, unknown>, ctx: ToolContext): Promise<T
   // Keep Windows line endings if the file had them.
   const content = existed && before.includes("\r\n") ? args.content.replace(/\r?\n/g, "\r\n") : args.content;
   await fs.writeFile(p, content, "utf8");
-  ctx.seen.set(p, (await fs.stat(p)).mtimeMs);
+  ctx.seen.set(fileKey(p), (await fs.stat(p)).mtimeMs);
   const lines = content.split("\n").length;
   return {
     ok: true,
@@ -249,7 +260,7 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const at = original.indexOf(oldText);
   const updated = args.replace_all === true ? original.split(oldText).join(newText) : original.slice(0, at) + newText + original.slice(at + oldText.length);
   await fs.writeFile(p, updated, "utf8");
-  ctx.seen.set(p, (await fs.stat(p)).mtimeMs);
+  ctx.seen.set(fileKey(p), (await fs.stat(p)).mtimeMs);
   const startLine = original.slice(0, at).split("\n").length;
   const shown = updated.replace(/\r\n/g, "\n").split("\n");
   const newLines = newText.replace(/\r\n/g, "\n").split("\n").length;
