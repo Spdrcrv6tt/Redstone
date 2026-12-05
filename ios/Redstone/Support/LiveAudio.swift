@@ -93,6 +93,7 @@ final class LiveAudio: @unchecked Sendable {
     private var convertFailCount = 0
     private var emptyCount = 0
     private var sentCount = 0
+    private var reviveCount = 0
     private var inputFormatText = ""
 
     init(wire: LiveWire) {
@@ -132,6 +133,37 @@ final class LiveAudio: @unchecked Sendable {
     }
 
     var isRunning: Bool { queue.sync { engine?.isRunning ?? false } }
+
+    /// Starts the same engine again after iOS stopped it. Turning voice processing on makes iOS reconfigure
+    /// the audio right after the first start, which stops the engine; the graph is fine, so only the mic tap
+    /// is reinstalled (its format may have changed) and the engine started again. Returns whether it runs.
+    func revive() async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            Self.queue.async {
+                guard let engine = self.engine else { return c.resume(returning: false) }
+                if engine.isRunning { return c.resume(returning: true) }
+                let input = engine.inputNode
+                input.removeTap(onBus: 0)
+                let inFormat = input.outputFormat(forBus: 0)
+                guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else { return c.resume(returning: false) }
+                self.stateLock.withLock {
+                    self.inputFormatText = "\(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, format \(inFormat.commonFormat.rawValue), interleaved \(inFormat.isInterleaved)"
+                    self.reviveCount += 1
+                }
+                self.micLock.withLock { self.micConverter = nil }
+                input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(inFormat.sampleRate * 0.04), format: inFormat) { [weak self] buffer, _ in
+                    self?.microphone(buffer)
+                }
+                engine.prepare()
+                do {
+                    try engine.start()
+                } catch {
+                    return c.resume(returning: false)
+                }
+                c.resume(returning: engine.isRunning)
+            }
+        }
+    }
 
     /// Whether a notification's engine is this session's current one.
     func owns(_ object: AnyObject?) -> Bool {
@@ -220,7 +252,7 @@ final class LiveAudio: @unchecked Sendable {
     func diagnostics() -> [String: Any] {
         let session = AVAudioSession.sharedInstance()
         var d: [String: Any] = stateLock.withLock {
-            ["taps": tapCount, "convertFails": convertFailCount, "empty": emptyCount, "sent": sentCount, "input": inputFormatText]
+            ["taps": tapCount, "convertFails": convertFailCount, "empty": emptyCount, "sent": sentCount, "input": inputFormatText, "revives": reviveCount]
         }
         d["engineRunning"] = isRunning
         d["routeIn"] = session.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")

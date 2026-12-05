@@ -53,6 +53,9 @@ final class LiveSession {
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var pingTask: Task<Void, Never>?
     @ObservationIgnored private var diagTask: Task<Void, Never>?
+    @ObservationIgnored private var reviveTask: Task<Void, Never>?
+    @ObservationIgnored private var watchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var deadChecks = 0
     @ObservationIgnored private var problemTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
@@ -107,6 +110,13 @@ final class LiveSession {
         observe()
         startMeter()
         startDiagnostics()
+        watchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                self.checkEngine()
+            }
+        }
         connect()
         partials.onText = { [weak self] text in self?.partial(text) }
         Task { await partials.start(audio: audio) }
@@ -123,7 +133,7 @@ final class LiveSession {
         }
         wire.attach(nil)
         socket = nil
-        for task in [receiveTask, reconnectTask, restartTask, meterTask, pingTask, problemTask, diagTask] { task?.cancel() }
+        for task in [receiveTask, reconnectTask, restartTask, meterTask, pingTask, problemTask, diagTask, reviveTask, watchdogTask] { task?.cancel() }
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
         partials.stop()
@@ -385,8 +395,10 @@ final class LiveSession {
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
             let engine = note.object as AnyObject?
             MainActor.assumeIsolated {
-                guard let self, self.audio.owns(engine), !self.audio.justBuilt else { return }
-                self.scheduleRestart()
+                // iOS stops the engine on a configuration change, including the one voice processing causes
+                // right after the first start, so always bring it back.
+                guard let self, self.audio.owns(engine) else { return }
+                self.scheduleRevive()
             }
         })
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
@@ -431,6 +443,33 @@ final class LiveSession {
             updateMic()
             phase = ready ? .listening : .reconnecting
         }
+    }
+
+    /// Starts the stopped engine again; rebuilds it if that doesn't work.
+    private func scheduleRevive() {
+        guard isActive, !suspended, phase != .failed else { return }
+        reviveTask?.cancel()
+        reviveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self, !Task.isCancelled, self.isActive, !self.suspended else { return }
+            if await self.audio.revive() { return }
+            self.scheduleRestart()
+        }
+    }
+
+    /// Watchdog: while Live is open the engine must be running. Checked once a second.
+    private func checkEngine() {
+        guard isActive, !suspended, phase != .failed, phase != .paused else { return }
+        guard !audio.isRunning else {
+            deadChecks = 0
+            return
+        }
+        deadChecks += 1
+        if deadChecks > 6 {
+            fail("The microphone keeps stopping. Tap to try again.", retry: true)
+            return
+        }
+        scheduleRevive()
     }
 
     private func scheduleRestart() {
