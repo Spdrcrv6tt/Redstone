@@ -31,6 +31,13 @@ final class DemoCodeAPI: CodeAPI, Sendable {
 
     func stop(_ id: String) async throws { await hub.stop(id) }
 
+    func rename(_ id: String, title: String) async throws -> CodeMeta {
+        guard let meta = await hub.rename(id, title: title) else { throw APIError(message: "No such session.", status: 404) }
+        return meta
+    }
+
+    func delete(_ id: String) async throws { await hub.delete(id) }
+
     func events(_ id: String, from: Int) -> AsyncThrowingStream<CodeEvent, Error> {
         let hub = hub
         return AsyncThrowingStream { continuation in
@@ -117,6 +124,23 @@ actor DemoCodeHub {
         work[id] = nil
         emit(id, .error("Stopped."))
         emit(id, .status(running: false))
+    }
+
+    func rename(_ id: String, title: String) -> CodeMeta? {
+        guard var meta = metas[id] else { return nil }
+        meta.title = title
+        metas[id] = meta
+        return meta
+    }
+
+    func delete(_ id: String) {
+        work[id]?.cancel()
+        work[id] = nil
+        for continuation in (listeners[id] ?? [:]).values { continuation.finish() }
+        listeners[id] = nil
+        metas[id] = nil
+        logs[id] = nil
+        queues[id] = nil
     }
 
     // MARK: Scripts

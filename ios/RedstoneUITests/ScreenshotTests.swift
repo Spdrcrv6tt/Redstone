@@ -138,18 +138,17 @@ final class ScreenshotTests: XCTestCase {
         XCUIDevice.shared.appearance = .light
         sleep(1)
 
-        // Redstone Code: the session list, a session at work (tools, the pinned to-do list, Stop), an edit's diff.
+        // Redstone Code, laid out like the chats: its sessions in the drawer, one at work (tools, the pinned
+        // to-do list, Stop), an edit's diff, and a new session's empty window.
         if app.buttons["Chats"].waitForExistence(timeout: 5) {
             app.buttons["Chats"].tap()
             sleep(1)
         }
-        let codeEntry = app.buttons["Code"]
-        XCTAssertTrue(codeEntry.waitForExistence(timeout: 5), "the drawer offers Code")
-        codeEntry.tap()
+        XCTAssertTrue(app.buttons["New Code session"].waitForExistence(timeout: 5), "the drawer offers a new Code session")
         let codeSession = app.buttons["Fix CSV import on Windows line endings"]
-        XCTAssertTrue(codeSession.waitForExistence(timeout: 5), "the demo Code sessions are listed")
+        XCTAssertTrue(codeSession.waitForExistence(timeout: 5), "the drawer lists the Code sessions")
         sleep(1)
-        snap("17-code-sessions")
+        snap("17-code-drawer")
         codeSession.tap()
         let editRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Edited importer.ts'")).firstMatch
         XCTAssertTrue(editRow.waitForExistence(timeout: 5), "tool rows render with their summary")
@@ -160,10 +159,17 @@ final class ScreenshotTests: XCTestCase {
             editRow.tap()
             sleep(1)
             snap("19-code-diff")
+            app.swipeDown()
+            sleep(1)
+        }
+        let newCode = app.buttons["toolbar.newCode"].firstMatch
+        if newCode.waitForExistence(timeout: 3) {
+            newCode.tap()
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "code.home").firstMatch.waitForExistence(timeout: 3), "a new Code session opens empty, like a new chat")
+            sleep(1)
+            snap("20-code-new")
         }
         // Back to the chats for the rest of the tour.
-        let back = app.navigationBars.buttons.element(boundBy: 0)
-        if back.waitForExistence(timeout: 3) { back.tap() }
         if app.buttons["Chats"].waitForExistence(timeout: 5) {
             app.buttons["Chats"].tap()
             let newChat = app.buttons["New chat"].firstMatch

@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { HOME, MODEL, PORT, SHARED } from "./config.ts";
-import { createSession, getSession, listSessions, type Think } from "./session.ts";
+import { createSession, deleteSession, getSession, listSessions, type Think } from "./session.ts";
 
 const key = randomBytes(24).toString("hex");
 const THINK: Think[] = [false, "low", "medium", "high"];
@@ -61,6 +61,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   if (!s) return send(res, 404, { error: "No such session." });
   const action = parts[2];
   if (!action && req.method === "GET") return send(res, 200, { session: s.meta, events: s.events });
+  if (!action && req.method === "PATCH") {
+    const b = await json(req);
+    if (typeof b.title !== "string" || !b.title.trim()) return send(res, 400, { error: "title is required." });
+    s.rename(b.title);
+    return send(res, 200, { session: s.meta });
+  }
+  if (!action && req.method === "DELETE") return send(res, 200, { deleted: deleteSession(s.meta.id) });
   if (action === "messages" && req.method === "POST") {
     const b = await json(req);
     if (typeof b.text !== "string" || !b.text.trim()) return send(res, 400, { error: "text is required." });

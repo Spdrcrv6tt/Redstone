@@ -1,204 +1,132 @@
 import SwiftUI
 
-/// The Code section: Redstone Code sessions on the PC, and the open one pushed on top.
+/// Redstone Code, laid out like the chats: picking Code opens an empty session window with the composer, an
+/// open session fills the screen, and the sessions are listed in the drawer above the chats.
 struct CodeRoot: View {
     @Bindable var code: CodeStore
     let showsMenuButton: Bool
     var openDrawer: () -> Void
 
     var body: some View {
-        NavigationStack(path: $code.path) {
-            CodeSessionList(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
-                .navigationDestination(for: String.self) { _ in
-                    CodeSessionView(code: code)
-                }
+        NavigationStack {
+            CodeSessionView(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
         }
         // Controls stay neutral; the ember accent is kept for send and sign-in.
         .tint(Color.primary)
         .sheet(isPresented: $code.showSignIn) {
             AccessSignInSheet(url: code.signInURL) { code.accessSignedIn($0) }
         }
-    }
-}
-
-/// Sessions, newest first: title, folder, a working mark while it runs, and when it last changed.
-struct CodeSessionList: View {
-    @Bindable var code: CodeStore
-    let showsMenuButton: Bool
-    var openDrawer: () -> Void
-    @State private var showNew = false
-
-    var body: some View {
-        List {
-            if let error = code.listError, !code.needsSignIn {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
-            ForEach(code.sessions) { row($0) }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Look.canvas)
-        .contentMargins(.horizontal, 6, for: .scrollContent)
-        .overlay { emptyState }
-        .navigationTitle("Code")
-        .navigationBarTitleDisplayMode(.large)
-        .refreshable { await code.refresh() }
         .task { await code.refresh() }
-        .toolbar {
-            if showsMenuButton {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: openDrawer) { Image(systemName: "line.3.horizontal") }
-                        .accessibilityLabel("Chats")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showNew = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New session")
-                    .disabled(code.needsSignIn)
-            }
-        }
-        .sheet(isPresented: $showNew) {
-            NewCodeSessionSheet(code: code)
-        }
-    }
-
-    @ViewBuilder private var emptyState: some View {
-        if code.needsSignIn {
-            ContentUnavailableView {
-                Label("Sign in with Cloudflare", systemImage: "lock.shield")
-            } description: {
-                Text("Redstone Code works on your PC with full access, so it asks for a second sign-in.")
-            } actions: {
-                Button("Sign in with Cloudflare") { code.requestSignIn() }
-                    .buttonStyle(.glassProminent)
-                    .tint(Look.ember)
-            }
-        } else if code.sessions.isEmpty {
-            if code.loadingList {
-                ThinkingMark(size: 32)
-            } else if code.listError == nil {
-                ContentUnavailableView("No sessions yet", systemImage: "terminal",
-                                       description: Text("Start one with the + button. It keeps working on the PC after you close the app."))
-            }
-        }
-    }
-
-    private func row(_ s: CodeMeta) -> some View {
-        Button {
-            code.open(s.id)
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(s.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(code.displayPath(s.cwd))
-                        .font(.footnote.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-                Spacer(minLength: 8)
-                if s.running {
-                    ThinkingMark(size: 16)
-                } else {
-                    Text(s.updated, format: .relative(presentation: .named, unitsStyle: .abbreviated))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .listRowSeparator(.hidden)
-        .listRowBackground(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(s.id == code.openId ? Look.bubble : .clear)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 1))
-        .accessibilityLabel(s.title)
-        .accessibilityValue(s.running ? "Working" : "")
     }
 }
 
-/// A new session: what to do, and the folder on the PC to start in (the PC user's home unless changed).
-struct NewCodeSessionSheet: View {
+/// A new session: the mark and a greeting, as on a new chat, with where it will start on the PC.
+struct CodeHomeView: View {
     let code: CodeStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var folder = ""
-    @State private var message = ""
-    @State private var busy = false
-    @FocusState private var focused: Bool
+    @Environment(SettingsStore.self) private var settings
+    @State private var appeared = false
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("What should it do?", text: $message, axis: .vertical)
-                        .lineLimit(3...10)
-                        .focused($focused)
-                        .accessibilityLabel("First message")
-                } header: {
-                    Text("First message")
-                }
-                Section {
-                    TextField(code.host?.home ?? "Folder on the PC", text: $folder)
-                        .font(.body.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityLabel("Folder")
-                } header: {
-                    Text("Folder")
-                } footer: {
-                    Text("Where it starts. It can move to other folders as it works.")
-                }
-                if let error = code.listError {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Look.canvas)
-            .navigationTitle("New session")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
-                        .accessibilityLabel("Cancel")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(action: start) {
-                        if busy { ProgressView() } else { Image(systemName: "arrow.up") }
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(Look.ember)
-                    .disabled(busy || message.trimmed.isEmpty)
-                    .accessibilityLabel("Start session")
-                }
-            }
-            .onAppear {
-                if folder.isEmpty { folder = code.host?.home ?? "" }
-                focused = true
-            }
-        }
-        .presentationDetents([.medium, .large])
+    private var firstName: String? {
+        guard let n = settings.shared.displayName?.trimmingCharacters(in: .whitespaces), !n.isEmpty else { return nil }
+        return n.split(separator: " ").first.map(String.init)
     }
 
-    private func start() {
-        busy = true
-        code.listError = nil
-        Task {
-            if let id = await code.create(cwd: folder, text: message) {
-                dismiss()
-                code.open(id)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: "terminal")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(Look.flame)
+                .frame(width: 30, height: 30)
+                .padding(.bottom, 14)
+            Group {
+                if code.needsSignIn {
+                    Text("Sign in to use Code")
+                        .foregroundStyle(Look.flame)
+                    Text("It works on your PC with full access, so it asks for a second sign-in.")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 6)
+                } else {
+                    Text(firstName.map { "Hi \($0)" } ?? "Hi there")
+                        .foregroundStyle(Look.flame)
+                    Text("What should I work on?")
+                        .foregroundStyle(.tertiary)
+                    if let host = code.host, !host.online {
+                        Text("Redstone Code isn't running on the PC right now.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 10)
+                    }
+                }
             }
-            busy = false
+        }
+        .font(.largeTitle.weight(.semibold))
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: 560, alignment: .leading)
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .offset(y: appeared ? -36 : -24)
+        .opacity(appeared ? 1 : 0)
+        .onAppear { withAnimation(.smooth(duration: 0.6)) { appeared = true } }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("code.home")
+    }
+}
+
+/// Where a new session starts, as the chat's model pill: the PC user's home folder unless another is picked.
+struct CodeFolderMenu: View {
+    @Bindable var code: CodeStore
+    @State private var typing = false
+    @State private var typed = ""
+
+    private var current: String { code.newFolder ?? code.host?.home ?? "" }
+
+    var body: some View {
+        Menu {
+            Section("Start in") {
+                Button {
+                    code.newFolder = nil
+                } label: {
+                    Label("Home folder", systemImage: code.newFolder == nil ? "checkmark" : "house")
+                }
+                ForEach(code.recentFolders.filter { $0.caseInsensitiveCompare(code.host?.home ?? "") != .orderedSame }, id: \.self) { folder in
+                    Button {
+                        code.newFolder = folder
+                    } label: {
+                        Label(code.displayPath(folder), systemImage: folder == code.newFolder ? "checkmark" : "folder")
+                    }
+                }
+            }
+            Button {
+                typed = code.newFolder ?? ""
+                typing = true
+            } label: { Label("Other folder…", systemImage: "folder.badge.plus") }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "folder")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(code.newFolder.map(CodePaths.fileName) ?? "Home folder")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 6)
+        }
+        .accessibilityLabel("Folder: \(code.displayPath(current))")
+        .alert("Start in", isPresented: $typing) {
+            TextField(code.host?.home ?? #"C:\Users\…"#, text: $typed)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Use") {
+                let f = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                code.newFolder = f.isEmpty ? nil : f
+            }
+        } message: {
+            Text("A folder on the PC. It can move to others as it works.")
         }
     }
 }

@@ -65,6 +65,8 @@ struct CodeMeta: Codable, Hashable, Identifiable, Sendable {
     var status: String
     var todos: [CodeTodo]?
     var promptTokens: Int?
+    /// The model's context window that promptTokens counts against.
+    var contextLimit: Int?
 
     var running: Bool { status == "running" }
     var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }

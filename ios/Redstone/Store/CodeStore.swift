@@ -9,7 +9,8 @@ struct PendingCodeMessage: Identifiable, Hashable, Sendable {
     var queued: Bool
 }
 
-/// Redstone Code: the session list, the open session and its event stream.
+/// Redstone Code: the sessions (listed in the drawer with the chats), the open one and its event stream.
+/// Like a chat, nothing open means a new, empty session window; its first message creates the session.
 @Observable @MainActor
 final class CodeStore {
     // Session list
@@ -18,10 +19,16 @@ final class CodeStore {
     var listError: String?
     var loadingList = false
 
-    /// The open session (at most one), as the navigation path.
+    /// The open session (at most one); empty for a new session window.
     var path: [String] = [] {
         didSet { if path.last != openId { openChanged() } }
     }
+
+    // A new session window
+    /// Where the next new session starts; nil for the PC user's home folder.
+    var newFolder: String?
+    /// The first message of a session being created, shown while the PC sets it up.
+    private(set) var starting: PendingCodeMessage?
 
     // Open session
     private(set) var openId: String?
@@ -57,6 +64,19 @@ final class CodeStore {
 
     var openTitle: String { meta?.title ?? sessions.first { $0.id == openId }?.title ?? "Session" }
     var openFolder: String { cwd ?? meta?.cwd ?? "" }
+    /// The model's context window (the agent reports it; 128K since Dec 2026).
+    var contextLimit: Int { meta?.contextLimit ?? 131_072 }
+    /// Folders recent sessions worked in, newest first, for the new session's folder menu.
+    var recentFolders: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for s in sessions {
+            for f in [s.startCwd ?? s.cwd, s.cwd] where !f.isEmpty && seen.insert(f.lowercased()).inserted {
+                out.append(f)
+            }
+        }
+        return Array(out.prefix(8))
+    }
 
     func displayPath(_ path: String) -> String { CodePaths.display(path, home: host?.home) }
 
@@ -81,6 +101,56 @@ final class CodeStore {
 
     func open(_ id: String) {
         path = [id]
+    }
+
+    /// An empty session window, like a new chat.
+    func newSession() {
+        path = []
+    }
+
+    /// The first message from a new session window: create the session on the PC with it, then open it.
+    func start(_ text: String) async {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, starting == nil else { return }
+        starting = PendingCodeMessage(text: clean, queued: false)
+        defer { starting = nil }
+        do {
+            let meta = try await api.createSession(cwd: newFolder, text: clean)
+            upsert(meta)
+            open(meta.id)
+            // The message stays on screen until the session's own log shows it.
+            pending = [PendingCodeMessage(text: clean, queued: false)]
+        } catch {
+            handle(error, inList: false)
+        }
+    }
+
+    func rename(_ id: String, to title: String) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i].title = clean }
+        if openId == id { meta?.title = clean }
+        Task {
+            do {
+                let updated = try await api.rename(id, title: clean)
+                upsert(updated)
+                if openId == id { meta = updated }
+            } catch {
+                handle(error, inList: true)
+            }
+        }
+    }
+
+    /// Removes the session from the PC (stopping it first if it's working).
+    func delete(_ id: String) {
+        sessions.removeAll { $0.id == id }
+        if openId == id { path = [] }
+        Task {
+            do { try await api.delete(id) } catch {
+                handle(error, inList: true)
+                await refresh()
+            }
+        }
     }
 
     /// Back from the background: the stream was cut, so attach again and catch up.

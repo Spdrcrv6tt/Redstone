@@ -266,3 +266,39 @@ final class CodeAccessTests: XCTestCase {
         XCTAssertEqual(CodeToolSummary(grep, running: false).text, "Searched for split\\(")
     }
 }
+
+/// Code works like the chats: a new session is an empty window whose first message creates it on the PC.
+@MainActor
+final class CodeStoreFlowTests: XCTestCase {
+    func testNewSessionWindowStartsRenamesAndDeletes() async throws {
+        let store = CodeStore(api: DemoCodeAPI())
+        await store.refresh()
+        let before = store.sessions.count
+        XCTAssertGreaterThan(before, 0, "the demo has sessions to list in the drawer")
+
+        store.newSession()
+        XCTAssertNil(store.openId, "a new session window has nothing open")
+        await store.start("Tidy up the build script")
+        let id = try XCTUnwrap(store.openId, "the first message creates the session and opens it")
+        XCTAssertEqual(store.sessions.count, before + 1)
+        XCTAssertNil(store.starting)
+
+        store.rename(id, to: "Build script cleanup")
+        XCTAssertEqual(store.sessions.first { $0.id == id }?.title, "Build script cleanup")
+
+        store.delete(id)
+        XCTAssertNil(store.openId, "deleting the open session goes back to a new session window")
+        XCTAssertFalse(store.sessions.contains { $0.id == id })
+        try await Task.sleep(for: .milliseconds(200))
+        await store.refresh()
+        XCTAssertFalse(store.sessions.contains { $0.id == id }, "it's gone from the PC too")
+    }
+
+    func testRecentFoldersForTheFolderMenu() async {
+        let store = CodeStore(api: DemoCodeAPI())
+        await store.refresh()
+        let folders = store.recentFolders
+        XCTAssertFalse(folders.isEmpty)
+        XCTAssertEqual(Set(folders.map { $0.lowercased() }).count, folders.count, "no folder twice")
+    }
+}

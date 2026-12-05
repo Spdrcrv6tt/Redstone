@@ -35,19 +35,18 @@ struct MainView: View {
         Group {
             if sizeClass == .regular {
                 NavigationSplitView {
-                    ConversationDrawer(chat: chat, section: $section, codeRunning: codeRunning, openSettings: { showSettings = true }) {}
+                    ConversationDrawer(chat: chat, section: $section, code: code, openSettings: { showSettings = true }) {}
                         .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
                         .tint(Color.primary)
                 } detail: {
                     detail(showsMenuButton: false) {}
                 }
             } else {
-                // In an open Code session the left edge belongs to the back swipe, not the drawer.
-                DrawerShell(isOpen: $drawerOpen, edgeSwipe: !(section == .code && !(code?.path.isEmpty ?? true))) {
+                DrawerShell(isOpen: $drawerOpen) {
                     detail(showsMenuButton: true) { setDrawer(true) }
                 } drawer: {
                     NavigationStack {
-                        ConversationDrawer(chat: chat, section: $section, codeRunning: codeRunning, openSettings: { showSettings = true }) { setDrawer(false) }
+                        ConversationDrawer(chat: chat, section: $section, code: code, openSettings: { showSettings = true }) { setDrawer(false) }
                     }
                     .tint(Color.primary)
                 }
@@ -65,8 +64,6 @@ struct MainView: View {
             if phase != .active { lastActive = Date() }
         }
     }
-
-    private var codeRunning: Bool { code?.sessions.contains(where: \.running) ?? false }
 
     /// The chat, or Redstone Code when it's picked in the drawer.
     @ViewBuilder private func detail(showsMenuButton: Bool, openDrawer: @escaping () -> Void) -> some View {
