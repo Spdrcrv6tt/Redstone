@@ -370,7 +370,8 @@ export class Session {
   private async compact(signal: AbortSignal) {
     const reply = await this.chat([...this.history, { role: "user", content: COMPACT_PROMPT }], signal, false);
     const summary = reply.text || "(no summary)";
-    const lastUser = [...this.history].reverse().find((m) => m.role === "user");
+    // John's last real message (not an image attached for a tool), which carries the working folder.
+    const lastUser = [...this.history].reverse().find((m) => m.role === "user" && !m.images && !m.content.startsWith("[Image from"));
     this.history = [
       this.history[0],
       { role: "user", content: `[Earlier in this session, summarized]\n${summary}\n\n[John's latest request]\n${lastUser?.content ?? ""}` },
