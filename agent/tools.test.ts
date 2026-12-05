@@ -128,6 +128,18 @@ test("bash: stop (abort) ends a running command", async () => {
   assert.match(r.output, /stopped/);
 });
 
+test("bash: something left running in the background doesn't hold the command open", async () => {
+  const c = ctx();
+  const t0 = Date.now();
+  const r = await IMPLS.bash({ command: 'cd . && python -c "import time; time.sleep(25)" & echo started' }, c);
+  assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
+  assert.match(r.output, /started/);
+  await IMPLS.powershell(
+    { command: "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*time.sleep(25)*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" },
+    ctx()
+  );
+});
+
 test("bash: a stop also ends programs bash started (sleep, python)", async () => {
   const ac = new AbortController();
   const c = ctx({ signal: ac.signal });

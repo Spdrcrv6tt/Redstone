@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
 import { BASH, MAX_TOOL_OUTPUT, RG } from "./config.ts";
+import { computerAction, IMAGE_EXT, imageFile, screenshot, type ScreenMap } from "./desktop.ts";
 import { blockedCommand, blockedPath } from "./guard.ts";
 
 export interface ToolContext {
@@ -13,6 +14,8 @@ export interface ToolContext {
   seen: Map<string, number>;
   signal: AbortSignal;
   todo(items: Todo[]): void;
+  /** The last screenshot's geometry, so computer clicks can use its pixel coordinates. */
+  screen?: ScreenMap | null;
 }
 
 export interface Todo {
@@ -26,6 +29,8 @@ export interface ToolResult {
   output: string;
   /** Extra detail for the apps (diffs, exit codes); never sent to the model. */
   meta?: Record<string, unknown>;
+  /** Images for the model to look at (base64 JPEG/PNG), sent right after the result. */
+  images?: string[];
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -116,6 +121,15 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
       clearTimeout(timer);
       finished = true;
       done({ ok: false, output: `Couldn't start bash: ${e.message}` });
+    });
+    // Done when bash itself exits, not when every program it started lets go of the output pipe: something
+    // put in the background (`server &`) can hold the pipe open for hours. Give trailing output a moment.
+    child.on("exit", (code) => {
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code);
+      }, 250);
     });
     child.on("close", (code) => finish(code));
     function finish(code: number | null) {
@@ -226,6 +240,12 @@ async function read(args: Record<string, unknown>, ctx: ToolContext): Promise<To
     return { ok: false, output: `No such file: ${p}` };
   }
   if (stat.isDirectory()) return { ok: false, output: `${p} is a directory. Use glob or bash (ls) to list it.` };
+  if (IMAGE_EXT.test(p)) {
+    const img = await imageFile(p, ctx.signal);
+    if (typeof img === "string") return { ok: false, output: img };
+    const scaled = img.scale < 1 ? `, shown at ${img.width}x${img.height}, scaled to ${Math.round(img.scale * 100)}%` : `, ${img.width}x${img.height}`;
+    return { ok: true, output: `Image ${p}${scaled}. It's attached below; look at it.`, images: [img.base64], meta: { path: p, image: true } };
+  }
   if (stat.size > 20_000_000) return { ok: false, output: `${p} is ${(stat.size / 1e6).toFixed(0)} MB; read part of it with bash (head, tail, sed -n).` };
   const buf = await fs.readFile(p);
   if (buf.subarray(0, 8000).includes(0)) return { ok: false, output: `${p} is a binary file.` };
@@ -415,7 +435,74 @@ async function webFetch(args: Record<string, unknown>, ctx: ToolContext): Promis
 
 type Impl = (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>;
 
-export const IMPLS: Record<string, Impl> = { bash, powershell, read, write, edit, glob, grep, todo_write: todo, web_fetch: webFetch };
+async function screenshotTool(_args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const r = await screenshot(ctx.signal);
+  if (typeof r === "string") return { ok: false, output: r };
+  ctx.screen = r.map;
+  return {
+    ok: true,
+    output: `Screenshot of the whole desktop, ${r.image.width}x${r.image.height} pixels, attached below. Use pixel positions in this image for the computer tool.`,
+    images: [r.image.base64],
+    meta: { image: true, width: r.image.width, height: r.image.height },
+  };
+}
+
+async function computer(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  return computerAction(args, ctx.screen ?? null, ctx.signal);
+}
+
+const decodeHtml = (s: string) =>
+  s
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .trim();
+
+async function webSearch(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const query = str(args.query).trim();
+  if (!query) return { ok: false, output: "query is required." };
+  try {
+    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+      signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]),
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36" },
+    });
+    const html = await res.text();
+    const results: string[] = [];
+    const re = /class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|td|div)>/g;
+    for (const m of html.matchAll(re)) {
+      let url = m[1].replace(/&amp;/g, "&");
+      const u = url.match(/[?&]uddg=([^&]+)/);
+      if (u) url = decodeURIComponent(u[1]);
+      if (url.startsWith("//")) url = `https:${url}`;
+      if (/duckduckgo\.com\/y\.js|ad_domain=/.test(url)) continue; // ads
+      results.push(`${results.length + 1}. ${decodeHtml(m[2])}\n   ${url}\n   ${decodeHtml(m[3])}`);
+      if (results.length >= 8) break;
+    }
+    if (!results.length) return { ok: false, output: `No results (the search page answered ${res.status}). Try other words, or web_fetch a site directly.` };
+    return { ok: true, output: `Results for "${query}":\n\n${results.join("\n\n")}\n\nUse web_fetch to read a page.` };
+  } catch (e) {
+    return { ok: false, output: `Search failed: ${(e as Error).message}` };
+  }
+}
+
+export const IMPLS: Record<string, Impl> = {
+  bash,
+  powershell,
+  read,
+  write,
+  edit,
+  glob,
+  grep,
+  todo_write: todo,
+  web_search: webSearch,
+  web_fetch: webFetch,
+  screenshot: screenshotTool,
+  computer,
+};
 
 const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[]) => ({
   type: "function",
@@ -513,5 +600,20 @@ export const TOOL_DEFS = [
     },
     ["todos"]
   ),
+  fn("web_search", "Search the web. Returns titles, links and snippets; read a result with web_fetch.", { query: { type: "string", description: "What to search for." } }, ["query"]),
   fn("web_fetch", "Fetch a web page or URL and return its text.", { url: { type: "string", description: "http(s) URL." } }, ["url"]),
+  fn("screenshot", "Take a screenshot of John's whole desktop and look at it. Needed before using the computer tool.", {}, []),
+  fn(
+    "computer",
+    "Use the mouse and keyboard on John's desktop. Coordinates are pixels in the last screenshot. Take a new screenshot after acting to check the result.",
+    {
+      action: { type: "string", enum: ["click", "double_click", "right_click", "move", "scroll", "type", "key"], description: "What to do." },
+      x: { type: "number", description: "Horizontal pixel in the last screenshot (click, double_click, right_click, move, scroll)." },
+      y: { type: "number", description: "Vertical pixel in the last screenshot." },
+      text: { type: "string", description: "Text to type (type)." },
+      keys: { type: "string", description: "Key or combination (key), for example enter, ctrl+s, alt+tab, shift+tab, win." },
+      amount: { type: "number", description: "Scroll steps (scroll); negative scrolls down." },
+    },
+    ["action"]
+  ),
 ];

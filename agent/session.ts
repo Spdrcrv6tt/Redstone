@@ -35,6 +35,7 @@ interface Msg {
   thinking?: string;
   tool_calls?: ToolCall[];
   tool_name?: string;
+  images?: string[];
 }
 
 /** Saved events have a sequence number; `delta` and `ping` are live only. */
@@ -113,6 +114,8 @@ export class Session {
   private queue: string[] = [];
   private abort: AbortController | null = null;
   private seen = new Map<string, number>();
+  /** The last screenshot's geometry (for computer clicks). */
+  screen: import("./desktop.ts").ScreenMap | null = null;
   /** The reply being written right now, for apps that attach mid-step. */
   partial = { text: "", thinking: "" };
 
@@ -195,7 +198,8 @@ export class Session {
       while (this.queue.length) {
         const text = this.queue.shift()!;
         this.emit({ t: "user", text, at: Date.now() });
-        this.history.push({ role: "user", content: text });
+        // The folder goes with every message (the system prompt only knows where the session started).
+        this.history.push({ role: "user", content: `[Working folder: ${this.meta.cwd}]\n${text}` });
         this.save();
         this.abort = new AbortController();
         try {
@@ -213,6 +217,7 @@ export class Session {
   }
 
   private async loop(signal: AbortSignal) {
+    const session = this;
     const ctx = {
       cwd: this.meta.cwd,
       setCwd: (d: string) => {
@@ -224,6 +229,13 @@ export class Session {
       todo: (items: Todo[]) => {
         this.meta.todos = items;
         this.emit({ t: "todo", items, at: Date.now() });
+      },
+      // Kept on the session, so a click in the next message still maps to the last screenshot.
+      get screen() {
+        return session.screen;
+      },
+      set screen(v) {
+        session.screen = v;
       },
     };
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -263,10 +275,28 @@ export class Session {
         }
         this.emit({ t: "tool_result", id, name, ok: result.ok, output: result.output.slice(0, 6000), meta: result.meta, at: Date.now() });
         this.history.push({ role: "tool", tool_name: name, content: result.output });
+        if (result.images?.length) {
+          // Images ride on a message right after the result (tool messages can't carry them).
+          this.history.push({ role: "user", content: `[Image from ${name}]`, images: result.images });
+          this.pruneImages();
+        }
         this.save();
       }
     }
     this.emit({ t: "error", message: `Stopped after ${MAX_STEPS} steps. Send a message to keep going.`, at: Date.now() });
+  }
+
+  /** Keep only the newest few images in the history: each one costs a lot of context. */
+  private pruneImages(keep = 3) {
+    let seen = 0;
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const m = this.history[i];
+      if (!m.images?.length) continue;
+      if (++seen > keep) {
+        delete m.images;
+        m.content = `${m.content} (no longer attached)`;
+      }
+    }
   }
 
   /** One model call, streamed. Thinking and text deltas go to the apps as they arrive. */
