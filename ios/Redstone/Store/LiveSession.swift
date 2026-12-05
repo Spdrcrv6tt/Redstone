@@ -552,6 +552,12 @@ final class LivePartials {
     private var finalized = ""
     private var volatile = ""
     private var stopped = false
+    /// The transcriber keeps one long unfinished segment going across pauses, so after the caption is
+    /// cleared its next result still starts with words from the last message. Those are cut by time: audio
+    /// before `cutoff` is old, and `stale` is what the open segment had said by then.
+    private var cutoff: CMTime = .zero
+    private var stale = ""
+    private var lastRaw = ""
 
     func start(audio: LiveAudio) async {
         self.audio = audio
@@ -582,12 +588,21 @@ final class LivePartials {
                 do {
                     for try await result in transcriber.results {
                         guard let self, !Task.isCancelled else { return }
-                        let piece = String(result.text.characters)
+                        let raw = String(result.text.characters)
+                        let range = result.range
+                        // Entirely from before the caption was cleared: an earlier message.
+                        if self.cutoff > .zero, range.end <= self.cutoff { continue }
+                        var piece = raw
+                        let spansCutoff = self.cutoff > .zero && range.start < self.cutoff
+                        if spansCutoff { piece = Self.dropping(self.stale, from: raw) }
                         if result.isFinal {
                             self.finalized = Self.join(self.finalized, piece)
                             self.volatile = ""
+                            self.lastRaw = ""
+                            if spansCutoff { self.stale = "" }
                         } else {
                             self.volatile = piece
+                            self.lastRaw = raw
                         }
                         self.onText?(Self.join(self.finalized, self.volatile).trimmed)
                     }
@@ -603,6 +618,18 @@ final class LivePartials {
     func reset() {
         finalized = ""
         volatile = ""
+        stale = lastRaw
+        cutoff = audio?.transcriberClock() ?? .zero
+    }
+
+    /// `text` minus the words it shares with the start of `old` (case and punctuation ignored).
+    nonisolated static func dropping(_ old: String, from text: String) -> String {
+        let key = { (w: Substring) in w.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let oldWords = old.split(whereSeparator: \.isWhitespace).map(key)
+        let words = text.split(whereSeparator: \.isWhitespace)
+        var n = 0
+        while n < oldWords.count, n < words.count, key(words[n]) == oldWords[n] { n += 1 }
+        return words.dropFirst(n).joined(separator: " ")
     }
 
     func stop() {

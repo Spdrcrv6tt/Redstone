@@ -150,6 +150,12 @@ final class LiveProtocolTests: XCTestCase {
         XCTAssertEqual(try decode(#"{"t":"error","message":"No."}"#).message, "No.")
     }
 
+    func testCaptionDropsWordsFromTheLastMessage() {
+        XCTAssertEqual(LivePartials.dropping("Hello there how", from: "Hello there, how are you"), "are you")
+        XCTAssertEqual(LivePartials.dropping("", from: "What's your name?"), "What's your name?")
+        XCTAssertEqual(LivePartials.dropping("Hello?", from: "hello what's your name"), "what's your name")
+    }
+
     func testLoudness() {
         XCTAssertEqual(LiveSession.loudness(0), 0)
         XCTAssertEqual(LiveSession.loudness(1), 1)

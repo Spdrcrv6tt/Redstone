@@ -80,6 +80,8 @@ final class LiveAudio: @unchecked Sendable {
     private var transcriberInput: AsyncStream<AnalyzerInput>.Continuation?
     private var transcriberFormat: AVAudioFormat?
     private var transcriberConverter: AVAudioConverter?
+    /// Samples given to the transcriber so far: its clock, since the analyzer treats the input as continuous.
+    private var transcriberFrames: Int64 = 0
 
     // Levels and engine identity (any thread, under stateLock).
     private let stateLock = NSLock()
@@ -339,6 +341,7 @@ final class LiveAudio: @unchecked Sendable {
             let cap = AVAudioFrameCount(Double(count) * tf.sampleRate / Self.wireFormat.sampleRate) + 64
             if let copy = AVAudioPCMBuffer(pcmFormat: tf, frameCapacity: cap), Self.convert(out, into: copy, with: tc), copy.frameLength > 0 {
                 input.yield(AnalyzerInput(buffer: copy))
+                transcriberFrames += Int64(copy.frameLength)
             }
         }
     }
@@ -348,7 +351,16 @@ final class LiveAudio: @unchecked Sendable {
         micLock.withLock {
             transcriberInput = input
             transcriberFormat = format
+            transcriberFrames = 0
             transcriberConverter = format.flatMap { $0.sampleRate > 0 && $0.channelCount > 0 ? AVAudioConverter(from: Self.wireFormat, to: $0) : nil }
+        }
+    }
+
+    /// Where the transcriber is in its audio, in its own timeline.
+    func transcriberClock() -> CMTime {
+        micLock.withLock {
+            guard let tf = transcriberFormat, tf.sampleRate > 0 else { return .zero }
+            return CMTime(value: transcriberFrames, timescale: CMTimeScale(tf.sampleRate))
         }
     }
 
