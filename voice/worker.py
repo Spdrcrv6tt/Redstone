@@ -659,7 +659,7 @@ async def handle(ws: ServerConnection, eng: Engines, http: aiohttp.ClientSession
                 except json.JSONDecodeError:
                     continue
                 if msg.get("t") != "played" and msg.get("t") != "playing":
-                    log(f"phone: {json.dumps(msg)[:200]}")
+                    log(f"phone: {json.dumps(msg)[:700]}")
                 if not await s.on_text(msg):
                     break
     except ConnectionClosed:

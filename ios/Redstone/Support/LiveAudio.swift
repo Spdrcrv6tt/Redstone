@@ -88,6 +88,13 @@ final class LiveAudio: @unchecked Sendable {
     private var engineID: ObjectIdentifier?
     private var builtAt: TimeInterval = 0
 
+    // Diagnostics sent to the server as `diag` (any thread, under stateLock).
+    private var tapCount = 0
+    private var convertFailCount = 0
+    private var emptyCount = 0
+    private var sentCount = 0
+    private var inputFormatText = ""
+
     init(wire: LiveWire) {
         self.wire = wire
     }
@@ -168,6 +175,9 @@ final class LiveAudio: @unchecked Sendable {
         engine.connect(player, to: engine.mainMixerNode, format: playFormat)
 
         let inFormat = input.outputFormat(forBus: 0)
+        stateLock.withLock {
+            inputFormatText = "\(Int(inFormat.sampleRate)) Hz, \(inFormat.channelCount) ch, format \(inFormat.commonFormat.rawValue), interleaved \(inFormat.isInterleaved)"
+        }
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else { throw LiveAudioError.noMicrophone }
         micLock.withLock {
             micConverter = nil
@@ -206,6 +216,20 @@ final class LiveAudio: @unchecked Sendable {
         }
     }
 
+    /// Counters for the server's log: is the mic delivering, converting and sending?
+    func diagnostics() -> [String: Any] {
+        let session = AVAudioSession.sharedInstance()
+        var d: [String: Any] = stateLock.withLock {
+            ["taps": tapCount, "convertFails": convertFailCount, "empty": emptyCount, "sent": sentCount, "input": inputFormatText]
+        }
+        d["engineRunning"] = isRunning
+        d["routeIn"] = session.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        d["routeOut"] = session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        d["category"] = session.category.rawValue
+        d["mode"] = session.mode.rawValue
+        return d
+    }
+
     // MARK: Microphone
 
     private final class Fed { var done = false }
@@ -228,6 +252,7 @@ final class LiveAudio: @unchecked Sendable {
     }
 
     private func microphone(_ buffer: AVAudioPCMBuffer) {
+        stateLock.withLock { tapCount += 1 }
         guard wire.isMicOpen else {
             setLevel(mic: 0)
             return
@@ -245,9 +270,15 @@ final class LiveAudio: @unchecked Sendable {
         if (micBuffer?.frameCapacity ?? 0) < capacity {
             micBuffer = AVAudioPCMBuffer(pcmFormat: Self.wireFormat, frameCapacity: capacity)
         }
-        guard let out = micBuffer, Self.convert(buffer, into: out, with: converter) else { return }
+        guard let out = micBuffer, Self.convert(buffer, into: out, with: converter) else {
+            stateLock.withLock { convertFailCount += 1 }
+            return
+        }
         let count = Int(out.frameLength)
-        guard count > 0, let samples = out.int16ChannelData?[0] else { return }
+        guard count > 0, let samples = out.int16ChannelData?[0] else {
+            stateLock.withLock { emptyCount += 1 }
+            return
+        }
 
         var sum: Float = 0
         for i in 0..<count {
@@ -257,11 +288,14 @@ final class LiveAudio: @unchecked Sendable {
         setLevel(mic: (sum / Float(count)).squareRoot())
 
         var start = 0
+        var chunks = 0
         while start < count {
             let n = min(Self.frameSamples, count - start)
             wire.sendAudio(Data(bytes: samples + start, count: n * 2))
             start += n
+            chunks += 1
         }
+        stateLock.withLock { sentCount += chunks }
 
         // Live text on the phone, from the same audio.
         if let input = transcriberInput, let tf = transcriberFormat, let tc = transcriberConverter {

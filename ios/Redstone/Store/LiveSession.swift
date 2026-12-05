@@ -52,6 +52,7 @@ final class LiveSession {
     @ObservationIgnored private var restartTask: Task<Void, Never>?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var pingTask: Task<Void, Never>?
+    @ObservationIgnored private var diagTask: Task<Void, Never>?
     @ObservationIgnored private var problemTask: Task<Void, Never>?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var started = false
@@ -105,6 +106,7 @@ final class LiveSession {
         guard !ended else { return }
         observe()
         startMeter()
+        startDiagnostics()
         connect()
         partials.onText = { [weak self] text in self?.partial(text) }
         Task { await partials.start(audio: audio) }
@@ -121,7 +123,7 @@ final class LiveSession {
         }
         wire.attach(nil)
         socket = nil
-        for task in [receiveTask, reconnectTask, restartTask, meterTask, pingTask, problemTask] { task?.cancel() }
+        for task in [receiveTask, reconnectTask, restartTask, meterTask, pingTask, problemTask, diagTask] { task?.cancel() }
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
         partials.stop()
@@ -446,6 +448,28 @@ final class LiveSession {
     }
 
     // MARK: Level meter
+
+    /// Every few seconds, tell the server what the audio path is doing (it logs it), so a silent Live can
+    /// be diagnosed from the PC.
+    private func startDiagnostics() {
+        diagTask = Task { [weak self] in
+            var n = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(n < 10 ? 3 : 15))
+                n += 1
+                guard let self, !self.ended else { return }
+                var d = self.audio.diagnostics()
+                d["t"] = "diag"
+                d["phase"] = "\(self.phase)"
+                d["ready"] = self.ready
+                d["muted"] = self.muted
+                d["suspended"] = self.suspended
+                d["micOpen"] = self.wire.isMicOpen
+                d["problem"] = self.problem ?? ""
+                self.wire.send(d)
+            }
+        }
+    }
 
     private func startMeter() {
         meterTask = Task { [weak self] in
