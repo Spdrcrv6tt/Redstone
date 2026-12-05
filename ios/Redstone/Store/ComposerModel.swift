@@ -1,7 +1,7 @@
 import Observation
 import SwiftUI
 
-/// What the composer holds, shared so the home screen's quick actions can drive it.
+/// What the composer holds, shared so the home screen's quick starts can drive it.
 @Observable @MainActor
 final class ComposerModel {
     enum Mode: Equatable { case chat, image, search }
@@ -12,17 +12,17 @@ final class ComposerModel {
     var showPhotos = false
     var showCamera = false
     var showFiles = false
-    var showTools = false
     var notice: String?
     /// Bumped to pull focus into the text field.
     var focusTick = 0
-
-    var isExpanded: Bool { mode != .chat || !attachments.isEmpty || text.contains("\n") || text.count > 38 }
+    /// Bumped on reset: a fresh text field, so a cleared one can't keep the height of what it held.
+    var fieldID = 0
 
     func reset() {
         text = ""
         attachments = []
         mode = .chat
         notice = nil
+        fieldID += 1
     }
 }

@@ -27,31 +27,36 @@ struct LoginView: View {
                         .foregroundStyle(.secondary)
                         .padding(.bottom, 24)
 
-                    if showServer {
-                        field {
-                            TextField("Server", text: $server)
-                                .keyboardType(.URL)
-                                .textContentType(.URL)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .focused($focus, equals: .server)
+                    GlassEffectContainer(spacing: 12) {
+                        VStack(spacing: 12) {
+                            if showServer {
+                                field {
+                                    TextField("Server", text: $server)
+                                        .keyboardType(.URL)
+                                        .textContentType(.URL)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .focused($focus, equals: .server)
+                                }
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                            field {
+                                TextField("Username", text: $username)
+                                    .textContentType(.username)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .focused($focus, equals: .username)
+                                    .submitLabel(.next)
+                                    .onSubmit { focus = .password }
+                            }
+                            field {
+                                SecureField("Password", text: $password)
+                                    .textContentType(.password)
+                                    .focused($focus, equals: .password)
+                                    .submitLabel(.go)
+                                    .onSubmit { Task { await signIn() } }
+                            }
                         }
-                    }
-                    field {
-                        TextField("Username", text: $username)
-                            .textContentType(.username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .focused($focus, equals: .username)
-                            .submitLabel(.next)
-                            .onSubmit { focus = .password }
-                    }
-                    field {
-                        SecureField("Password", text: $password)
-                            .textContentType(.password)
-                            .focused($focus, equals: .password)
-                            .submitLabel(.go)
-                            .onSubmit { Task { await signIn() } }
                     }
                     if let error {
                         Text(error).font(.footnote).foregroundStyle(Look.ember).multilineTextAlignment(.center)
@@ -62,13 +67,12 @@ struct LoginView: View {
                         Group {
                             if busy { ProgressView().tint(.white) } else { Text("Sign In").font(.body.weight(.semibold)) }
                         }
-                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 54)
-                        .contentShape(Capsule())
+                        .frame(height: 30)
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.tint(Look.ember).interactive(), in: Capsule())
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .tint(Look.ember)
                     .disabled(busy)
                     .padding(.top, 6)
 
@@ -91,6 +95,7 @@ struct LoginView: View {
         content()
             .padding(.horizontal, 20)
             .frame(height: 54)
+            .contentShape(Capsule())
             .glassEffect(.regular.interactive(), in: Capsule())
     }
 

@@ -10,9 +10,9 @@ struct MarkdownBody: View {
 
     var body: some View {
         let blocks = MarkdownBlocks.split(text)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                BlockView(text: MarkdownBlocks.linkCitations(block, count: sources.count), streaming: streaming && index == blocks.count - 1)
+                BlockView(text: MarkdownBlocks.linkCitations(block, sources: sources), streaming: streaming && index == blocks.count - 1)
                     .equatable()
             }
         }
@@ -68,22 +68,50 @@ enum MarkdownBlocks {
         return blocks.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    /// "[3]" -> a tappable link to the reply's third source (outside inline code).
-    static func linkCitations(_ block: String, count: Int) -> String {
-        guard count > 0, block.contains("["), !block.hasPrefix("```"), !block.hasPrefix("~~~") else { return block }
+    /// For text cut mid-stream: closes an unfinished `**bold**` or `` `code` `` in the last paragraph
+    /// (outside code fences), so the partial text renders styled rather than showing the markers.
+    static func closeOpenMarkers(_ text: String) -> String {
+        let fences = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { $0.drop { $0 == " " }.hasPrefix("```") }.count
+        if fences % 2 == 1 { return text }
+        let start = text.range(of: "\n\n", options: .backwards)?.upperBound ?? text.startIndex
+        let tail = text[start...]
+        var out = text
+        if tail.filter({ $0 == "`" }).count % 2 == 1 { return out + "`" }
+        if (tail.components(separatedBy: "**").count - 1) % 2 == 1 {
+            if out.hasSuffix("**") {
+                out.removeLast(2)
+            } else {
+                while out.last?.isWhitespace == true { out.removeLast() }
+                if out.hasSuffix("*") { out.removeLast() }
+                out += "**"
+            }
+        }
+        return out
+    }
+
+    /// "[3]" -> a small source chip ("github") that opens the reply's third source, the way the Claude app
+    /// marks its sources. A run like "[17][22]" becomes one chip, "marktechpost +1". Inline code is left alone.
+    static func linkCitations(_ block: String, sources: [Source]) -> String {
+        guard !sources.isEmpty, block.contains("["), !block.hasPrefix("```"), !block.hasPrefix("~~~") else { return block }
         var out = ""
         var inCode = false
         var i = block.startIndex
         while i < block.endIndex {
             let c = block[i]
             if c == "`" { inCode.toggle() }
-            if !inCode, c == "[", let close = block[i...].firstIndex(of: "]") {
-                let inner = block[block.index(after: i)..<close]
-                let after = block.index(after: close)
-                let followedByLink = after < block.endIndex && (block[after] == "(" || block[after] == "[")
-                if !followedByLink, (1...3).contains(inner.count), inner.allSatisfy(\.isNumber), let n = Int(inner), n >= 1, n <= count {
-                    out += "[\\[\(n)\\]](redstone-cite://\(n))"
-                    i = after
+            if !inCode, c == "[" {
+                var numbers: [Int] = []
+                var j = i
+                while j < block.endIndex, block[j] == "[", let n = citation(in: block, at: j, count: sources.count) {
+                    numbers.append(n.number)
+                    j = n.end
+                }
+                if let first = numbers.first {
+                    let more = Set(numbers).count - 1
+                    let label = sourceName(sources[first - 1]) + (more > 0 ? " +\(more)" : "")
+                    out += "[\u{00A0}\(label)\u{00A0}](redstone-cite://\(first))"
+                    i = j
                     continue
                 }
             }
@@ -92,70 +120,96 @@ enum MarkdownBlocks {
         }
         return out
     }
+
+    /// A citation "[n]" starting at `start` (not a markdown link), with the index just past it.
+    private static func citation(in block: String, at start: String.Index, count: Int) -> (number: Int, end: String.Index)? {
+        guard let close = block[start...].firstIndex(of: "]") else { return nil }
+        let inner = block[block.index(after: start)..<close]
+        let after = block.index(after: close)
+        if after < block.endIndex, block[after] == "(" { return nil }
+        guard (1...3).contains(inner.count), inner.allSatisfy(\.isNumber), let n = Int(inner), n >= 1, n <= count else { return nil }
+        return (n, after)
+    }
+
+    /// "www.marktechpost.com" -> "marktechpost"; "bbc.co.uk" -> "bbc".
+    static func sourceName(_ source: Source) -> String {
+        let parts = source.host.split(separator: ".").map(String.init)
+        guard parts.count >= 2 else { return source.host }
+        var name = parts[parts.count - 2]
+        if parts.count >= 3, ["co", "com", "org", "net", "gov", "ac", "edu"].contains(name) { name = parts[parts.count - 3] }
+        return name
+    }
 }
 
 extension Theme {
+    /// Replies read like the Claude app's: a serif at a comfortable size with open line spacing, warm
+    /// text on the gray page, and sources as small gray chips.
     static let redstone = Theme()
         .text {
-            FontSize(17)
+            FontFamily(.system(.serif))
+            FontSize(18)
+            ForegroundColor(Look.prose)
         }
         .code {
-            FontFamilyVariant(.monospaced)
-            FontSize(.em(0.88))
-            BackgroundColor(Color(.tertiarySystemFill))
+            FontFamily(.system(.monospaced))
+            FontSize(.em(0.84))
+            BackgroundColor(Look.card)
         }
         .link {
-            ForegroundColor(Look.ember)
+            FontFamily(.system(.default))
+            FontSize(.em(0.74))
+            ForegroundColor(Look.chipText)
+            BackgroundColor(Look.chip)
         }
         .strong {
             FontWeight(.semibold)
         }
         .heading1 { config in
             config.label
-                .markdownMargin(top: 20, bottom: 8)
+                .markdownMargin(top: 26, bottom: 10)
                 .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.4)) }
         }
         .heading2 { config in
             config.label
-                .markdownMargin(top: 18, bottom: 6)
-                .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.22)) }
+                .markdownMargin(top: 24, bottom: 8)
+                .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.24)) }
         }
         .heading3 { config in
             config.label
-                .markdownMargin(top: 14, bottom: 4)
-                .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.08)) }
+                .markdownMargin(top: 18, bottom: 6)
+                .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1.1)) }
         }
         .paragraph { config in
             config.label
-                .relativeLineSpacing(.em(0.22))
-                .markdownMargin(top: 0, bottom: 10)
+                .relativeLineSpacing(.em(0.36))
+                .markdownMargin(top: 0, bottom: 14)
         }
         .listItem { config in
-            config.label.markdownMargin(top: .em(0.2))
+            config.label.markdownMargin(top: .em(0.5))
         }
         .blockquote { config in
             HStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 2).fill(Color(.separator)).frame(width: 3)
-                config.label.padding(.leading, 12).markdownTextStyle { ForegroundColor(.secondary) }
+                RoundedRectangle(cornerRadius: 2).fill(Look.hairline).frame(width: 3)
+                config.label.padding(.leading, 14).markdownTextStyle { ForegroundColor(.secondary) }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .markdownMargin(top: 0, bottom: 10)
+            .markdownMargin(top: 0, bottom: 14)
         }
         .table { config in
             ScrollView(.horizontal, showsIndicators: false) {
                 config.label
-                    .markdownTableBorderStyle(.init(color: Color(.separator)))
-                    .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Color(.secondarySystemBackground)))
+                    .markdownTableBorderStyle(.init(color: Look.hairline))
+                    .markdownTableBackgroundStyle(.alternatingRows(Color.clear, Look.card))
             }
-            .markdownMargin(top: 0, bottom: 12)
+            .markdownMargin(top: 0, bottom: 14)
         }
         .tableCell { config in
             config.label
                 .markdownTextStyle { if config.row == 0 { FontWeight(.semibold) } }
-                .padding(.vertical, 6)
+                .padding(.vertical, 7)
                 .padding(.horizontal, 10)
         }
         .thematicBreak {
-            Divider().markdownMargin(top: 16, bottom: 16)
+            Divider().overlay(Look.hairline).markdownMargin(top: 18, bottom: 18)
         }
 }

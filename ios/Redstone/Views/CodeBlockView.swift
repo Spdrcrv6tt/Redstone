@@ -131,7 +131,10 @@ private struct CodeScreen: View {
             .navigationTitle(fence.path ?? fence.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { dismiss() }
+                        .accessibilityLabel("Close")
+                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { wrap.toggle() } label: { Image(systemName: wrap ? "arrow.left.and.right.text.vertical" : "text.alignleft") }
                         .accessibilityLabel(wrap ? "Don't wrap lines" : "Wrap lines")

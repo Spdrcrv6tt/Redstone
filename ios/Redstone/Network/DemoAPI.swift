@@ -103,10 +103,31 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                 }
                 continuation.yield(.turn(turnId: "demo-turn", conversation: meta, userMessage: user, assistant: assistant))
                 var final = assistant
-                let reply = "Sure. Here's the short version:\n\n1. **Measure first.** Profile before changing anything.\n2. **Fix the hot path.** One change at a time.\n\n```swift\nlet start = ContinuousClock.now\nwork()\nprint(ContinuousClock.now - start)\n```"
-                for word in reply.split(separator: " ", omittingEmptySubsequences: false) {
-                    try? await Task.sleep(for: .milliseconds(25))
-                    let ev = TurnEvent.content(String(word) + " ")
+                let reply = """
+                Sure. The quickest honest answer is to measure the work itself, a few times, and look at the spread rather than a single number. One run tells you very little, because the first call pays for caches, page faults and anything lazy.
+
+                Here's the short version:
+
+                1. **Measure first.** Profile before changing anything, so you know where the time actually goes.
+                2. **Fix the hot path.** One change at a time, and measure again after each one.
+
+                ```swift
+                let start = ContinuousClock.now
+                work()
+                print(ContinuousClock.now - start)
+                ```
+
+                For anything that runs in a loop, take the median of a few dozen runs. If the numbers swing a lot, something else on the machine is competing for it, and that is worth knowing too.
+                """
+                // Like a real connection: text arrives in uneven bursts of a few words, not one at a time.
+                let words = reply.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+                var i = 0
+                while i < words.count {
+                    try? await Task.sleep(for: .milliseconds(Int.random(in: 70...190)))
+                    let n = Int.random(in: 2...9)
+                    let chunk = words[i..<min(words.count, i + n)].joined(separator: " ") + " "
+                    i += n
+                    let ev = TurnEvent.content(chunk)
                     TurnReducer.apply(ev, to: &final)
                     continuation.yield(ev)
                 }

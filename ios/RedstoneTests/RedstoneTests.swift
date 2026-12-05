@@ -78,12 +78,23 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(blocks.count, 2)
     }
 
-    func testCitationsBecomeLinks() {
-        let out = MarkdownBlocks.linkCitations("Fast [1] and `[2]` and [link](x) and [9]", count: 2)
-        XCTAssertTrue(out.contains("(redstone-cite://1)"))
+    func testCitationsBecomeSourceChips() {
+        let sources = [Source(title: "A", url: "https://www.marktechpost.com/a", snippet: ""), Source(title: "B", url: "https://news.bbc.co.uk/b", snippet: "")]
+        let out = MarkdownBlocks.linkCitations("Fast [1] and `[2]` and [link](x) and [9]. Both [1][2].", sources: sources)
+        XCTAssertTrue(out.contains("marktechpost\u{00A0}](redstone-cite://1)"))
+        XCTAssertTrue(out.contains("marktechpost +1\u{00A0}](redstone-cite://1)"), "a run of citations is one chip")
         XCTAssertTrue(out.contains("`[2]`"), "inline code is left alone")
         XCTAssertTrue(out.contains("[link](x)"))
         XCTAssertTrue(out.contains("[9]"), "out-of-range numbers stay text")
+        XCTAssertEqual(MarkdownBlocks.sourceName(sources[1]), "bbc")
+    }
+
+    func testOpenMarkersCloseWhileStreaming() {
+        XCTAssertEqual(MarkdownBlocks.closeOpenMarkers("1. **Measure fir"), "1. **Measure fir**")
+        XCTAssertEqual(MarkdownBlocks.closeOpenMarkers("Use `Continuous"), "Use `Continuous`")
+        XCTAssertEqual(MarkdownBlocks.closeOpenMarkers("Done **bold** here"), "Done **bold** here")
+        XCTAssertEqual(MarkdownBlocks.closeOpenMarkers("Start **"), "Start ")
+        XCTAssertEqual(MarkdownBlocks.closeOpenMarkers("```swift\nlet a = **b"), "```swift\nlet a = **b", "code is left alone")
     }
 
     func testFenceParsing() {

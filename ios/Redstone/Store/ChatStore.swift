@@ -28,7 +28,21 @@ final class ChatStore {
     var conversations: [ConversationMeta] = []
     var selectedId: String?
     var messages: [Message] = []
-    var live: LiveTurn?
+    var live: LiveTurn? {
+        didSet { if (live != nil) != liveActive { liveActive = live != nil } }
+    }
+    /// Whether a reply is being written. Views that only need this read it instead of `live`, so they
+    /// don't redraw on every streamed token.
+    var liveActive = false
+    /// A reply is never shown as it streams. It builds up out of sight, then the whole thing fades in from
+    /// the top in one quick sweep. `revealStart` is when that sweep began (nil while it builds): when the
+    /// reply is complete, or earlier once a full screen of it is ready (the view decides that, since it
+    /// knows the height), so the sweep finishes about when the text does.
+    var revealStart: Date?
+    /// The model has finished the reply.
+    var replyComplete = false
+    /// Set by the view once the sweep has passed the end of the complete reply.
+    @ObservationIgnored var revealDone = false
     var models: [ModelInfo] = []
     var loadedModels: [String] = []
     var error: String?
@@ -270,6 +284,14 @@ final class ChatStore {
         streamTask?.cancel()
         streamTask = nil
         live = nil
+        revealStart = nil
+        replyComplete = false
+        revealDone = false
+    }
+
+    /// Starts the sweep now if it hasn't started (the view calls this once a screen of reply is ready).
+    func beginReveal() {
+        if revealStart == nil { revealStart = Date() }
     }
 
     private func start(_ conversationId: String, _ body: TurnBody) {
@@ -300,6 +322,11 @@ final class ChatStore {
                             message = assistant
                             self.upsert(meta)
                             if self.selectedId == nil || self.selectedId == conversationId { self.selectedId = conversationId }
+                            if self.live?.turnId != id {
+                                self.revealStart = nil
+                                self.replyComplete = false
+                                self.revealDone = false
+                            }
                             self.live = LiveTurn(turnId: id, conversationId: conversationId, message: assistant, events: count)
                             await self.reloadMessages(conversationId)
                         case .debug(let info):
@@ -341,7 +368,22 @@ final class ChatStore {
             }
 
             if Task.isCancelled { return }
+            // The reply is complete: sweep it in (if a screen of it hadn't already started the sweep),
+            // wait for the sweep to pass its end, then hand it to the thread in place.
+            if let m = message { self.live?.message = m }
+            self.replyComplete = true
+            self.beginReveal()
+            let deadline = ContinuousClock.now + .seconds(3)
+            while self.live != nil, !self.revealDone, ContinuousClock.now < deadline, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if Task.isCancelled { return }
+            if let m = message, self.selectedId == conversationId, !self.messages.contains(where: { $0.id == m.id }) {
+                self.messages.append(m)
+            }
             self.live = nil
+            self.revealStart = nil
+            self.replyComplete = false
             self.finishCount += 1
             await self.reloadMessages(conversationId)
             if let i = self.conversations.firstIndex(where: { $0.id == conversationId }) {

@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Chats: search, new chat, pinned and recent conversations, settings. A drawer on iPhone, a sidebar on iPad.
+/// Chats: search, pinned and recent conversations, new chat and settings in the glass top bar.
+/// On iPhone it slides in from the left over the conversation; on iPad it is the sidebar.
+/// The container provides the navigation bar (a NavigationStack in the drawer, the split view's column on iPad).
 struct ConversationDrawer: View {
     @Bindable var chat: ChatStore
-    @Binding var showSettings: Bool
-    var showsClose = true
+    var openSettings: () -> Void
     var close: () -> Void
     @Environment(SettingsStore.self) private var settings
     @State private var query = ""
@@ -33,87 +34,60 @@ struct ConversationDrawer: View {
         return date.formatted(.dateTime.month(.wide).year())
     }
 
+    private var initial: String {
+        let name = settings.shared.displayName?.trimmingCharacters(in: .whitespaces) ?? ""
+        return name.first.map { String($0).uppercased() } ?? ""
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Redstone").font(.title2.weight(.semibold))
-                Spacer()
-                if showsClose {
-                    GlassIconButton(systemImage: "xmark", label: "Close chats", action: close)
+        List {
+            ForEach(groups, id: \.0) { group in
+                Section {
+                    ForEach(group.1) { row($0) }
+                } header: {
+                    Text(group.0)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(nil)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 62)
-            .padding(.bottom, 10)
-
-            VStack(spacing: 4) {
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Look.canvas)
+        .contentMargins(.horizontal, 6, for: .scrollContent)
+        .overlay {
+            if chat.conversations.isEmpty {
+                ContentUnavailableView("No chats yet", systemImage: "bubble.left.and.text.bubble.right",
+                                       description: Text("Your chats show up here, on every device you use Redstone on."))
+            } else if groups.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
+        }
+        .navigationTitle("Chats")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $query, prompt: "Search chats")
+        .refreshable { await chat.refresh() }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: openSettings) {
+                    if initial.isEmpty {
+                        Image(systemName: "gearshape")
+                    } else {
+                        Text(initial)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 24, height: 24)
+                    }
+                }
+                .accessibilityLabel("Settings")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     chat.newChat()
                     close()
-                } label: {
-                    Label("New chat", systemImage: "square.and.pencil")
-                        .font(.body.weight(.medium))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .frame(height: 48)
-                        .background(Look.bubble, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).frame(width: 22)
-                    TextField("Search", text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 48)
+                } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("New chat")
             }
-            .padding(.horizontal, 12)
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if chat.conversations.isEmpty {
-                        Text("Your chats will show up here.").foregroundStyle(.secondary).padding(16)
-                    } else if groups.isEmpty {
-                        Text("No chats match “\(query)”.").foregroundStyle(.secondary).padding(16)
-                    }
-                    ForEach(groups, id: \.0) { group in
-                        Text(group.0)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 18)
-                            .padding(.bottom, 4)
-                        ForEach(group.1) { c in row(c) }
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 100)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .all)
-            .refreshable { await chat.refresh() }
-        }
-        .overlay(alignment: .bottom) {
-            HStack(spacing: 12) {
-                Button { showSettings = true } label: {
-                    HStack(spacing: 10) {
-                        RedstoneMark().frame(width: 22, height: 22)
-                        Text(settings.shared.displayName?.isEmpty == false ? settings.shared.displayName! : "Redstone")
-                            .font(.subheadline.weight(.medium))
-                        Spacer(minLength: 0)
-                        Image(systemName: "gearshape").foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(height: 50)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .accessibilityLabel("Settings")
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 28)
         }
         .alert("Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: $renameText)
@@ -125,7 +99,7 @@ struct ConversationDrawer: View {
         }
         .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
-                if let d = deleting { chat.delete(d.id) }
+                if let d = deleting { withAnimation { chat.delete(d.id) } }
                 deleting = nil
             }
         } message: {
@@ -135,27 +109,43 @@ struct ConversationDrawer: View {
 
     private func row(_ c: ConversationMeta) -> some View {
         let selected = c.id == chat.selectedId
+        let pinned = c.pinned ?? false
         return Button {
             Task { await chat.open(c.id) }
             close()
         } label: {
-            HStack(spacing: 8) {
-                if c.pinned ?? false { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
-                Text(c.title).lineLimit(1).font(.body.weight(selected ? .semibold : .regular))
+            HStack(spacing: 10) {
+                Text(c.title)
+                    .lineLimit(1)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 if c.activeTurn != nil || chat.live?.conversationId == c.id {
-                    ThinkingMark(size: 14).accessibilityLabel("Writing a reply")
+                    ThinkingMark(size: 16).accessibilityLabel("Writing a reply")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(selected ? Look.bubble : .clear, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .listRowSeparator(.hidden)
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(selected ? Look.bubble : .clear)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 1))
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { deleting = c } label: { Label("Delete", systemImage: "trash") }
+        }
+        .swipeActions(edge: .leading) {
+            Button { withAnimation { chat.togglePin(c.id) } } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash.fill" : "pin.fill")
+            }
+            .tint(.orange)
+        }
         .contextMenu {
-            Button { chat.togglePin(c.id) } label: {
-                Label((c.pinned ?? false) ? "Unpin" : "Pin", systemImage: (c.pinned ?? false) ? "pin.slash" : "pin")
+            Button { withAnimation { chat.togglePin(c.id) } } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
             }
             Button {
                 renameText = c.title

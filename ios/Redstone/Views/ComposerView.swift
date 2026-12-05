@@ -2,12 +2,13 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The floating Liquid Glass composer. A capsule for a quick question; it grows into a rounded card with
-/// a mode chip, attachments and options for longer text, images and web searches.
+/// The floating composer: one wide card of interactive Liquid Glass holding the text, a "+" whose menu
+/// has attachments and tools, dictation, and one action that turns from Live into Send into Stop.
+/// In Live the card gives way to the Live bar (mute, the voice wave, end).
 struct ComposerView: View {
     @Bindable var chat: ChatStore
     @Bindable var composer: ComposerModel
-    var openLive: () -> Void
+    @Binding var liveMode: Bool
     @Environment(SettingsStore.self) private var settings
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var dictation = Dictation()
@@ -27,22 +28,29 @@ struct ComposerView: View {
         }
     }
 
+    private var hasAccessories: Bool { composer.mode != .chat || !composer.attachments.isEmpty }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let notice = composer.notice {
-                Text(notice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20)
+        VStack(alignment: .leading, spacing: 8) {
+            if let notice = composer.notice, !liveMode {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+                    .transition(.opacity)
             }
-            GlassEffectContainer(spacing: 12) {
-                Group {
-                    if composer.isExpanded { expanded } else { compact }
-                }
-                .glassEffect(.regular, in: .rect(cornerRadius: composer.isExpanded ? 28 : 30))
-                .glassEffectID("composer", in: glass)
+            if liveMode {
+                // Live brings its own glass and side inset, so it takes the card's place whole.
+                LiveBar(chat: chat) { withAnimation(Look.morph) { liveMode = false } }
+                    .padding(.horizontal, -12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+            } else {
+                GlassEffectContainer(spacing: 16) { inputRow }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             }
-            .animation(.smooth(duration: 0.28), value: composer.isExpanded)
-            .padding(.horizontal, 14)
         }
-        .padding(.bottom, 4)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .photosPicker(isPresented: $composer.showPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
@@ -57,70 +65,101 @@ struct ComposerView: View {
             if dictation.isRecording { composer.text = dictationBase.isEmpty ? t : dictationBase + " " + t }
         }
         .onChange(of: composer.focusTick) { _, _ in focused = true }
-    }
-
-    // MARK: Layouts
-
-    private var compact: some View {
-        HStack(spacing: 8) {
-            plusMenu
-            field.padding(.vertical, 14)
-            micButton
-            trailingButton
+        .onChange(of: liveMode) { _, live in
+            if live {
+                focused = false
+                dictation.stop()
+            }
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 8)
-        .frame(minHeight: 60)
     }
 
-    private var expanded: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if composer.mode != .chat || !composer.attachments.isEmpty {
+    // MARK: Layout
+
+    private var inputRow: some View {
+        card.glassEffectID("center", in: glass)
+    }
+
+    /// One wide card of interactive glass: attachments and modes on top, the text across the full width,
+    /// and the controls in a row along the bottom (the layout Gemini uses), so long messages read as
+    /// lines, not a narrow column.
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if hasAccessories {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if composer.mode != .chat { modeChip }
+                        if composer.mode == .image { imageOptions }
                         ForEach(composer.attachments) { attachmentChip($0) }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            field
-                .padding(.horizontal, 6)
-            HStack(spacing: 8) {
-                plusMenu
-                if composer.mode == .image { imageOptions }
+            TextField(placeholder, text: $composer.text, axis: .vertical)
+                .font(.body)
+                .lineLimit(1...8)
+                .id(composer.fieldID)
+                .focused($focused)
+                .padding(.horizontal, 18)
+                .padding(.top, hasAccessories ? 12 : 16)
+                .padding(.bottom, 4)
+                .accessibilityLabel("Message")
+            HStack(spacing: 4) {
+                addMenu
                 Spacer(minLength: 0)
                 micButton
-                trailingButton
+                actionButton
             }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
         }
-        .padding(12)
-    }
-
-    private var field: some View {
-        TextField(placeholder, text: $composer.text, axis: .vertical)
-            .font(.body)
-            .lineLimit(1...8)
-            .focused($focused)
-            .submitLabel(.return)
-            .accessibilityLabel("Message")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect(cornerRadius: 28, style: .continuous))
+        .onTapGesture { focused = true }
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28, style: .continuous))
+        .animation(Look.morph, value: hasAccessories)
     }
 
     // MARK: Controls
 
-    private var plusMenu: some View {
-        Button { composer.showTools = true } label: {
+    private var addMenu: some View {
+        Menu {
+            Section {
+                Button { composer.showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { composer.showCamera = true } label: { Label("Camera", systemImage: "camera") }
+                }
+                Button { composer.showFiles = true } label: { Label("Files and code", systemImage: "folder") }
+            }
+            Section {
+                Toggle(isOn: modeBinding(.image)) { Label("Create an image", systemImage: "photo.badge.plus") }
+                Toggle(isOn: modeBinding(.search)) { Label("Search the web", systemImage: "globe") }
+            }
+        } label: {
             Image(systemName: "plus")
-                .font(.system(size: 20, weight: .regular))
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.primary)
                 .frame(width: 40, height: 40)
+                .background(.primary.opacity(0.07), in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Add and tools")
-        .sheet(isPresented: $composer.showTools) { ToolsSheet(composer: composer) }
+        .buttonStyle(PressScale())
+        .accessibilityLabel("Add")
+    }
+
+    private func modeBinding(_ mode: ComposerModel.Mode) -> Binding<Bool> {
+        Binding(
+            get: { composer.mode == mode },
+            set: { on in
+                withAnimation(Look.morph) { composer.mode = on ? mode : .chat }
+                if on { composer.focusTick += 1 }
+            })
     }
 
     @ViewBuilder private var micButton: some View {
-        if chat.live == nil {
+        if !chat.liveActive {
             Button {
                 if dictation.isRecording {
                     dictation.stop()
@@ -130,8 +169,8 @@ struct ComposerView: View {
                 }
             } label: {
                 Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
-                    .font(.system(size: 19))
-                    .foregroundStyle(dictation.isRecording ? Look.ember : .primary)
+                    .font(.system(size: 18))
+                    .foregroundStyle(dictation.isRecording ? Look.ember : .secondary)
                     .symbolEffect(.pulse, isActive: dictation.isRecording)
                     .frame(width: 40, height: 40)
                     .contentShape(Circle())
@@ -141,34 +180,57 @@ struct ComposerView: View {
         }
     }
 
-    @ViewBuilder private var trailingButton: some View {
-        if chat.live != nil {
-            AccentCircleButton(systemImage: "stop.fill", label: "Stop") { chat.stop() }
-                .glassEffectID("action", in: glass)
+    private var action: (symbol: String, label: String) {
+        if chat.liveActive { return ("stop.fill", "Stop") }
+        if canSend { return ("arrow.up", composer.mode == .image ? "Create image" : "Send") }
+        return ("waveform", "Talk live")
+    }
+
+    /// Live, Send or Stop: one ember circle whose symbol morphs between the three. It sits inside the
+    /// glass card, so it is solid rather than glass (glass is never layered on glass), like the send
+    /// button inside the system's own glass fields.
+    private var actionButton: some View {
+        Button(action: primaryAction) {
+            Image(systemName: action.symbol)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(Look.ember, in: Circle())
+                .contentTransition(.symbolEffect(.replace))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressScale())
+        .animation(.snappy(duration: 0.25), value: action.symbol)
+        .accessibilityLabel(action.label)
+        .accessibilityIdentifier("composer.action")
+        .keyboardShortcut(.return, modifiers: .command)
+    }
+
+    private func primaryAction() {
+        if chat.liveActive {
+            chat.stop()
         } else if canSend {
-            AccentCircleButton(systemImage: "arrow.up", label: composer.mode == .image ? "Create image" : "Send", action: submit)
-                .glassEffectID("action", in: glass)
-                .keyboardShortcut(.return, modifiers: .command)
+            submit()
         } else {
-            AccentCircleButton(systemImage: "waveform", label: "Talk live", action: openLive)
-                .glassEffectID("action", in: glass)
+            withAnimation(Look.morph) { liveMode = true }
         }
     }
 
     private var modeChip: some View {
         let (title, icon) = composer.mode == .image ? ("Image", "photo.badge.plus") : ("Web search", "globe")
         return Button {
-            withAnimation(.smooth) { composer.mode = .chat }
+            withAnimation(Look.morph) { composer.mode = .chat }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                Text(title).fontWeight(.medium)
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                Text(title)
+                Image(systemName: "xmark").font(.caption2.weight(.bold)).opacity(0.7)
             }
-            .font(.subheadline)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Look.ember)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Look.bubble, in: Capsule())
+            .padding(.vertical, 7)
+            .background(Look.ember.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Remove \(title) mode")
@@ -193,7 +255,7 @@ struct ComposerView: View {
                     Text("Ultrawide").tag("ultrawide")
                 }
             } label: {
-                optionPill(settings.imageAspect.capitalized, "aspectratio")
+                optionPill(settings.imageAspect == "wide" ? "Wide" : settings.imageAspect.capitalized, "aspectratio")
             }
         }
     }
@@ -207,28 +269,28 @@ struct ComposerView: View {
         .font(.footnote.weight(.medium))
         .foregroundStyle(.primary)
         .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .overlay(Capsule().stroke(Look.hairline, lineWidth: 1))
+        .padding(.vertical, 7)
+        .background(Look.bubble.opacity(0.8), in: Capsule())
     }
 
     private func attachmentChip(_ a: PendingAttachment) -> some View {
         ZStack(alignment: .topTrailing) {
             Group {
                 if let preview = a.preview {
-                    Image(uiImage: preview).resizable().scaledToFill().frame(width: 64, height: 64)
+                    Image(uiImage: preview).resizable().scaledToFill().frame(width: 58, height: 58)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         Image(systemName: "doc.text").foregroundStyle(.secondary)
                         Text(a.path ?? a.name).font(.caption2.monospaced()).lineLimit(2)
                     }
                     .padding(8)
-                    .frame(width: 120, height: 64, alignment: .topLeading)
+                    .frame(width: 116, height: 58, alignment: .topLeading)
                     .background(Look.bubble)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             Button {
-                withAnimation(.smooth) { composer.attachments.removeAll { $0.id == a.id } }
+                withAnimation(Look.morph) { composer.attachments.removeAll { $0.id == a.id } }
             } label: {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 18)).symbolRenderingMode(.palette)
                     .foregroundStyle(.white, .black.opacity(0.6))
@@ -245,10 +307,12 @@ struct ComposerView: View {
 
     private func submit() {
         if dictation.isRecording { dictation.stop() }
+        // Put the keyboard away on send, so the reply has the screen.
+        focused = false
         let text = composer.text
         let files = composer.attachments
         let mode = composer.mode
-        withAnimation(.smooth) { composer.reset() }
+        withAnimation(Look.morph) { composer.reset() }
         switch mode {
         case .image:
             chat.createImage(text)
@@ -274,7 +338,7 @@ struct ComposerView: View {
         }
         let resized = image.resizedToFit(2048)
         guard let jpeg = resized.jpegData(compressionQuality: 0.85) else { return }
-        withAnimation(.smooth) {
+        withAnimation(Look.morph) {
             composer.attachments.append(PendingAttachment(name: name, mimeType: "image/jpeg", kind: "image", data: jpeg.base64EncodedString(), preview: resized.thumbnail(160), size: jpeg.count))
         }
     }
@@ -289,7 +353,7 @@ struct ComposerView: View {
             if type?.conforms(to: .image) == true, let image = UIImage(data: data) {
                 addImage(image, name: url.lastPathComponent)
             } else if data.count <= 1_000_000, let string = String(data: data, encoding: .utf8) {
-                withAnimation(.smooth) {
+                withAnimation(Look.morph) {
                     composer.attachments.append(PendingAttachment(name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "text/plain", kind: "text", data: string, size: data.count))
                 }
             } else {
@@ -297,6 +361,42 @@ struct ComposerView: View {
             }
         }
         if !skipped.isEmpty { composer.notice = "Not attached (not text or an image, or over 1 MB): " + skipped.joined(separator: ", ") }
+    }
+}
+
+/// Quick starts above the composer on a new chat, each one a real action.
+struct SuggestionRow: View {
+    @Bindable var composer: ComposerModel
+    var openLive: () -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    chip("Create an image", "photo.badge.plus") { setMode(.image) }
+                    chip("Search the web", "globe") { setMode(.search) }
+                    chip("Ask about a photo", "photo.on.rectangle") { composer.showPhotos = true }
+                    chip("Talk live", "waveform") { openLive() }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    private func setMode(_ mode: ComposerModel.Mode) {
+        withAnimation(Look.morph) { composer.mode = mode }
+        composer.focusTick += 1
+    }
+
+    private func chip(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.medium))
+                .padding(.vertical, 2)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
     }
 }
 

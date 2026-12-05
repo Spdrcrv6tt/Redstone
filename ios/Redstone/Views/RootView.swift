@@ -14,8 +14,8 @@ struct RootView: View {
     }
 }
 
-/// iPhone: the conversation fills the screen and chats slide in from the left (as in Gemini).
-/// iPad: chats stay in a sidebar.
+/// iPhone: the conversation fills the screen and the chat list slides in from the left, pushing it aside.
+/// iPad: the chat list stays in a sidebar.
 struct MainView: View {
     @Bindable var chat: ChatStore
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -29,20 +29,20 @@ struct MainView: View {
         Group {
             if sizeClass == .regular {
                 NavigationSplitView {
-                    ConversationDrawer(chat: chat, showSettings: $showSettings, showsClose: false) {}
+                    ConversationDrawer(chat: chat, openSettings: { showSettings = true }) {}
                         .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
+                        .tint(Color.primary)
                 } detail: {
-                    ChatScreen(chat: chat, composer: composer, showsMenuButton: false) { drawerOpen = true }
+                    ChatScreen(chat: chat, composer: composer, showsMenuButton: false) {}
                 }
             } else {
                 DrawerShell(isOpen: $drawerOpen) {
-                    ChatScreen(chat: chat, composer: composer, showsMenuButton: true) {
-                        withAnimation(.smooth(duration: 0.32)) { drawerOpen = true }
-                    }
+                    ChatScreen(chat: chat, composer: composer, showsMenuButton: true) { setDrawer(true) }
                 } drawer: {
-                    ConversationDrawer(chat: chat, showSettings: $showSettings) {
-                        withAnimation(.smooth(duration: 0.32)) { drawerOpen = false }
+                    NavigationStack {
+                        ConversationDrawer(chat: chat, openSettings: { showSettings = true }) { setDrawer(false) }
                     }
+                    .tint(Color.primary)
                 }
             }
         }
@@ -54,56 +54,87 @@ struct MainView: View {
             if phase != .active { lastActive = Date() }
         }
     }
+
+    private func setDrawer(_ open: Bool) {
+        if open {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        withAnimation(Look.slide) { drawerOpen = open }
+    }
 }
 
-/// A left drawer over the main content, opened by the menu button or an edge swipe.
+/// A drawer that slides in from the left and pushes the main view aside, as in current assistant apps.
+/// Open it with the menu button or a swipe from the left edge; close it by tapping or swiping the
+/// dimmed conversation, or by picking a chat. The gestures sit only on the edge and on the dimmed part,
+/// so they never fight the thread's scrolling or the chat list's swipe actions.
 struct DrawerShell<Main: View, Drawer: View>: View {
     @Binding var isOpen: Bool
     @ViewBuilder var main: () -> Main
     @ViewBuilder var drawer: () -> Drawer
-    @GestureState private var drag: CGFloat = 0
+    @State private var drag: CGFloat = 0
 
     var body: some View {
         GeometryReader { geo in
-            // Full width, as in Gemini: the drawer replaces the conversation while it is open.
-            let width = geo.size.width
-            let offset = isOpen ? min(0, drag) : max(-width, -width + drag)
-            let progress = 1 + offset / width
-            ZStack(alignment: .leading) {
-                main()
-                    .offset(x: (offset + width) * 0.18)
-                    .allowsHitTesting(!isOpen)
-                    .accessibilityHidden(isOpen)
-                Color.black.opacity(0.35 * progress)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(isOpen)
-                    .onTapGesture { withAnimation(.smooth(duration: 0.3)) { isOpen = false } }
-                // Only in the tree while open or being dragged, so the closed drawer can't be reached
-                // by VoiceOver or UI tests and costs nothing.
-                if isOpen || drag != 0 {
+            let width = min(geo.size.width * 0.84, 360)
+            let x = min(width, max(0, (isOpen ? width : 0) + drag))
+            let progress = width > 0 ? x / width : 0
+            let showing = isOpen || drag != 0
+
+            ZStack(alignment: .topLeading) {
+                if showing {
                     drawer()
                         .frame(width: width)
-                        .background(Look.canvas)
-                        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 28, topTrailingRadius: 28, style: .continuous))
-                        .shadow(color: .black.opacity(isOpen ? 0.25 : 0), radius: 24, x: 6)
-                        .offset(x: offset)
-                        .ignoresSafeArea(edges: .vertical)
+                        .offset(x: x - width)
                         .transition(.move(edge: .leading))
+                        .accessibilityAction(.escape) { setOpen(false) }
                 }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 12)
-                    .updating($drag) { value, state, _ in
-                        let fromEdge = value.startLocation.x < 28
-                        if isOpen || fromEdge { state = value.translation.width }
-                    }
-                    .onEnded { value in
-                        let fromEdge = value.startLocation.x < 28
-                        withAnimation(.smooth(duration: 0.3)) {
-                            if isOpen, value.translation.width < -width * 0.3 { isOpen = false }
-                            else if !isOpen, fromEdge, value.translation.width > width * 0.3 { isOpen = true }
+
+                main()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .overlay {
+                        if showing {
+                            Color.black.opacity(0.3 * progress)
+                                .ignoresSafeArea()
+                                .contentShape(Rectangle())
+                                .onTapGesture { setOpen(false) }
+                                .gesture(closeDrag(width))
+                                .accessibilityLabel("Close chats")
+                                .accessibilityAddTraits(.isButton)
                         }
-                    })
+                    }
+                    .offset(x: x)
+                    .accessibilityHidden(isOpen)
+                    .simultaneousGesture(openDrag(width), including: isOpen ? .subviews : .all)
+            }
         }
+    }
+
+    private func setOpen(_ open: Bool) {
+        withAnimation(Look.slide) {
+            isOpen = open
+            drag = 0
+        }
+    }
+
+    /// From the left edge of the closed conversation, rightward.
+    private func openDrag(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+            .onChanged { value in
+                guard !isOpen, value.startLocation.x < 28, abs(value.translation.width) > abs(value.translation.height) else { return }
+                drag = max(0, value.translation.width)
+            }
+            .onEnded { value in
+                guard !isOpen, drag != 0 else { return }
+                setOpen(value.translation.width > width * 0.33 || value.predictedEndTranslation.width > width * 0.6)
+            }
+    }
+
+    /// On the dimmed conversation while open, leftward.
+    private func closeDrag(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in drag = min(0, value.translation.width) }
+            .onEnded { value in
+                setOpen(!(value.translation.width < -width * 0.25 || value.predictedEndTranslation.width < -width * 0.45))
+            }
     }
 }

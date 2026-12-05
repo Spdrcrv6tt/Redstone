@@ -16,7 +16,7 @@ struct MessageRow: View, Equatable {
     }
 }
 
-/// Your message: a soft, very round bubble on the right; attachments sit above it.
+/// Your message: a soft, round bubble on the right; attachments sit above it.
 struct UserBubble: View {
     let message: Message
     let chat: ChatStore
@@ -35,26 +35,62 @@ struct UserBubble: View {
                 .defaultScrollAnchor(.trailing)
             }
             if !message.content.isEmpty {
-                Text(message.content)
-                    .font(.body)
-                    .textSelection(.enabled)
+                CollapsibleText(text: message.content)
                     .padding(.horizontal, 18)
-                    .padding(.vertical, 13)
-                    .background(Look.bubble, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .padding(.vertical, 12)
+                    .background(Look.bubble, in: .rect(cornerRadius: 24, style: .continuous))
                     .contextMenu {
                         Button { UIPasteboard.general.string = message.content } label: { Label("Copy", systemImage: "doc.on.doc") }
                         Button {
                             draft = message.content
                             editing = true
                         } label: { Label("Edit and send again", systemImage: "pencil") }
-                            .disabled(chat.live != nil || message.id.hasPrefix("pending-"))
+                            .disabled(chat.liveActive || message.id.hasPrefix("pending-"))
                     }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 56)
+        .padding(.leading, 52)
         .sheet(isPresented: $editing) {
             EditMessageSheet(text: $draft) { chat.edit(message.id, to: draft) }
+        }
+    }
+}
+
+/// Your message's text. Past about twelve lines it is clipped with a fade and "Show more", as the Claude
+/// app does, so a long prompt doesn't push the reply off the screen.
+private struct CollapsibleText: View {
+    let text: String
+    @State private var expanded = false
+    @State private var fullHeight: CGFloat = 0
+    private var collapsedHeight: CGFloat { UIFont.preferredFont(forTextStyle: .body).lineHeight * 12 }
+    private var long: Bool { fullHeight > collapsedHeight + 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text)
+                .font(.body)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                .frame(maxHeight: expanded ? nil : collapsedHeight, alignment: .top)
+                .clipped()
+                .mask {
+                    if long && !expanded {
+                        LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    } else {
+                        Color.black
+                    }
+                }
+            if long {
+                Button(expanded ? "Show less" : "Show more") {
+                    withAnimation(.snappy) { expanded.toggle() }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+            }
         }
     }
 }
@@ -92,13 +128,14 @@ private struct EditMessageSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Cancel")
+                        Button(role: .cancel) { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Cancel")
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button {
                             send()
                             dismiss()
                         } label: { Image(systemName: "arrow.up") }
+                            .tint(Look.ember)
                             .accessibilityLabel("Send")
                             .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
@@ -108,7 +145,8 @@ private struct EditMessageSheet: View {
     }
 }
 
-/// A reply: plain text on the canvas (no bubble), reasoning and tools above it, a quiet action row below.
+/// A reply: plain text on the canvas (no bubble). Reasoning and tools sit above it, a quiet row of
+/// actions below it.
 struct AssistantBody: View {
     let message: Message
     let streaming: Bool
@@ -117,19 +155,26 @@ struct AssistantBody: View {
     @State private var safariURL: URL?
     @State private var shareItem: ShareText?
     @State private var copied = false
-    @State private var showThinking = false
 
-    /// Before the first words arrive: the mark turns and the status shimmers.
-    private var working: Bool { streaming && message.content.isEmpty && (message.images ?? []).isEmpty }
+    private var thinking: String { message.thinking ?? "" }
+
+    /// Before anything at all has arrived: the mark turns and the status shimmers.
+    private var waiting: Bool {
+        streaming && message.content.isEmpty && thinking.isEmpty && (message.images ?? []).isEmpty && (message.tools ?? []).isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if working {
+            if waiting {
                 HStack(spacing: 10) {
-                    ThinkingMark(size: 20)
-                    ShimmerText(text: (message.thinking ?? "").isEmpty ? "Working on it" : "Thinking")
+                    ThinkingMark(size: 22)
+                    ShimmerText(text: "Working on it")
                 }
                 .font(.body)
+                .transition(.opacity)
+            }
+            if !thinking.isEmpty {
+                ThinkingView(text: thinking, ms: message.thinkingMs, live: streaming && message.content.isEmpty && message.thinkingMs == nil)
             }
             if let tools = message.tools, !tools.isEmpty {
                 ToolActivityView(tools: tools) { safariURL = $0 }
@@ -161,69 +206,66 @@ struct AssistantBody: View {
             if message.stopped == true && message.content.isEmpty && message.error == nil {
                 Text("Stopped before the model answered.").font(.subheadline).foregroundStyle(.secondary)
             }
-            if !streaming { actions }
+            if !streaming && !message.content.isEmpty { actions }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.smooth(duration: 0.3), value: waiting)
         .sheet(item: Binding(get: { safariURL.map { IdentifiedURL(url: $0) } }, set: { safariURL = $0?.url })) { item in
             SafariView(url: item.url).ignoresSafeArea()
         }
         .sheet(item: $shareItem) { item in ShareSheet(items: [item.text]) }
-        .sheet(isPresented: $showThinking) {
-            ThinkingSheet(text: message.thinking ?? "", ms: message.thinkingMs)
-        }
     }
 
-    @ViewBuilder private var actions: some View {
-        HStack(spacing: 24) {
-            if isLast && !message.content.isEmpty {
-                Button { chat.regenerate() } label: { Image(systemName: "arrow.clockwise") }
-                    .accessibilityLabel("Regenerate")
-                    .disabled(chat.live != nil)
-            }
-            if !message.content.isEmpty {
-                Button {
+    private var canContinue: Bool { isLast && (message.stats?.doneReason == "length" || message.stopped == true) }
+
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 6) {
+                RowIconButton(systemImage: copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : "Copy") {
                     UIPasteboard.general.string = message.content
                     copied = true
                     Task {
                         try? await Task.sleep(for: .seconds(1.5))
                         copied = false
                     }
-                } label: { Image(systemName: copied ? "checkmark" : "square.on.square") }
-                    .accessibilityLabel(copied ? "Copied" : "Copy")
-            }
-            if !message.content.isEmpty {
-                Menu {
-                    Button { shareItem = ShareText(text: message.content) } label: { Label("Share", systemImage: "square.and.arrow.up") }
-                    if let thinking = message.thinking, !thinking.isEmpty {
-                        Button { showThinking = true } label: { Label("Show thinking", systemImage: "brain") }
-                    }
-                    if isLast, message.stats?.doneReason == "length" || message.stopped == true {
-                        Button { Task { await chat.continueReply() } } label: { Label("Continue", systemImage: "arrow.forward") }
-                    }
-                    if let stats = message.stats {
-                        Section("\(message.model ?? "Model")") {
-                            Text(stats.summary)
-                        }
-                    }
-                } label: { Image(systemName: "ellipsis") }
-                    .accessibilityLabel("More")
-            }
-            Spacer(minLength: 0)
-            if !message.content.isEmpty {
-                Button { Speaker.shared.toggle(message.content, id: message.id) } label: {
-                    Image(systemName: Speaker.shared.speakingId == message.id ? "stop.circle" : "speaker.wave.2")
                 }
-                .accessibilityLabel(Speaker.shared.speakingId == message.id ? "Stop reading" : "Read aloud")
+                RowIconButton(systemImage: "square.and.arrow.up", label: "Share") { shareItem = ShareText(text: message.content) }
+                RowIconButton(systemImage: Speaker.shared.speakingId == message.id ? "stop.circle" : "play",
+                              label: Speaker.shared.speakingId == message.id ? "Stop reading" : "Read aloud") {
+                    Speaker.shared.toggle(message.content, id: message.id)
+                }
+                if isLast {
+                    RowIconButton(systemImage: "arrow.clockwise", label: "Regenerate") { chat.regenerate() }
+                        .disabled(chat.liveActive)
+                }
+                if canContinue || message.stats != nil {
+                    Menu {
+                        if canContinue {
+                            Button { Task { await chat.continueReply() } } label: { Label("Continue", systemImage: "arrow.forward") }
+                        }
+                        if let stats = message.stats {
+                            Section(message.model ?? "Model") {
+                                Text(stats.summary)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 18, weight: .regular))
+                            .frame(width: 42, height: 42)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("More")
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, -11)
+            if isLast {
+                Text("Redstone is AI and can make mistakes.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
-        .font(.system(size: 17))
-        .foregroundStyle(.secondary)
-        .buttonStyle(.plain)
-        .contentTransition(.symbolEffect(.replace))
+        .padding(.top, -2)
     }
-}
-
-struct IdentifiedURL: Identifiable {
-    let url: URL
-    var id: String { url.absoluteString }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The model's reasoning: streams in a short scrolling box while it thinks, then folds to one line.
+/// The model's reasoning, inline above the reply: while it thinks, the last lines stream past in a short
+/// window that fades at the top; once it answers, it folds to "Thought for 4 s", which opens it again.
 struct ThinkingView: View {
     let text: String
     let ms: Double?
@@ -8,24 +9,28 @@ struct ThinkingView: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if live {
-                        ProgressView().controlSize(.mini)
-                        Text("Thinking")
+                        ThinkingMark(size: 18)
+                        ShimmerText(text: "Thinking")
                     } else {
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 90 : 0))
                         Text("Thought for \(Self.duration(ms))")
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .rotationEffect(.degrees(open ? 90 : 0))
                     }
                 }
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(live)
+            .accessibilityLabel(live ? "Thinking" : open ? "Hide thinking" : "Show thinking, thought for \(Self.duration(ms))")
 
             if live || open {
                 ScrollViewReader { proxy in
@@ -37,13 +42,24 @@ struct ThinkingView: View {
                             .textSelection(.enabled)
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .frame(maxHeight: live ? 140 : 320)
+                    .frame(maxHeight: live ? 96 : 320)
+                    .scrollDisabled(live)
+                    .mask {
+                        if live {
+                            LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .init(x: 0.5, y: 0.45))
+                        } else {
+                            Color.black
+                        }
+                    }
                     .onChange(of: text) { _, _ in if live { proxy.scrollTo("end", anchor: .bottom) } }
+                    .onAppear { if live { proxy.scrollTo("end", anchor: .bottom) } }
                 }
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) { Rectangle().fill(Color(.separator)).frame(width: 2) }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(Look.hairline).frame(width: 2) }
+                .transition(.opacity)
             }
         }
+        .animation(.smooth(duration: 0.3), value: live)
     }
 
     static func duration(_ ms: Double?) -> String {
@@ -52,39 +68,77 @@ struct ThinkingView: View {
     }
 }
 
-/// The model's reasoning for one reply, in a sheet (opened from the reply's More menu).
-struct ThinkingSheet: View {
-    let text: String
-    let ms: Double?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                MarkdownBody(text: text, sources: [], streaming: false)
-                    .padding(20)
-            }
-            .navigationTitle("Thought for \(ThinkingView.duration(ms))")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-}
-
-/// Web searches, pages read and photos found during a reply.
+/// Web searches, pages read and photos found during a reply, folded into one line ("Searched the web"),
+/// as the Claude app shows them; it opens to each search and its sources. Photos found stay in view.
 struct ToolActivityView: View {
     let tools: [ToolEvent]
     var openURL: (URL) -> Void
+    @State private var open = false
+
+    private var running: Bool { tools.contains { $0.status == "running" } }
+
+    private var summary: String {
+        if let reading = tools.last(where: { $0.status == "running" && $0.name == "read_page" }) {
+            return "Reading " + (URL(string: reading.label)?.host() ?? "a page")
+        }
+        if tools.allSatisfy({ $0.name == "image_search" }) { return running ? "Looking for photos" : "Looked for photos" }
+        return running ? "Searching the web" : "Searched the web"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(tools) { ToolRow(tool: $0, openURL: openURL) }
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.snappy) { open.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    if running {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "globe")
+                    }
+                    Text(summary)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(open ? "Hide searches" : summary)
+
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(tools) { ToolRow(tool: $0, openURL: openURL, showsImages: false) }
+                }
+                .padding(.leading, 4)
+                .transition(.opacity)
+            }
+            ForEach(tools.filter { !($0.images ?? []).isEmpty }) { ToolImages(tool: $0, openURL: openURL) }
+        }
+    }
+}
+
+/// Photos an image search found, in a row.
+private struct ToolImages: View {
+    let tool: ToolEvent
+    var openURL: (URL) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(tool.images ?? [], id: \.imageUrl) { img in
+                    Button {
+                        if let url = URL(string: img.sourceUrl) { openURL(url) }
+                    } label: {
+                        RemoteImage(path: img.thumbnailUrl, contentMode: .fill) { Color(.tertiarySystemFill) }
+                            .frame(width: 150, height: 112)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .accessibilityLabel(img.title)
+                }
+            }
         }
     }
 }
@@ -92,6 +146,7 @@ struct ToolActivityView: View {
 private struct ToolRow: View {
     let tool: ToolEvent
     var openURL: (URL) -> Void
+    var showsImages = true
     @State private var open = false
 
     private var icon: String {
@@ -159,7 +214,7 @@ private struct ToolRow: View {
                 .padding(.leading, 6)
             }
 
-            if let images = tool.images, !images.isEmpty {
+            if showsImages, let images = tool.images, !images.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(images, id: \.imageUrl) { img in

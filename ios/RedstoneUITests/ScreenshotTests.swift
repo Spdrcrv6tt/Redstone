@@ -18,6 +18,10 @@ final class ScreenshotTests: XCTestCase {
         add(shot)
     }
 
+    private func tapNeutral() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.45)).tap()
+    }
+
     private func openChat(_ title: String) {
         let menu = app.buttons["Chats"]
         if menu.waitForExistence(timeout: 5) { menu.tap() }
@@ -31,33 +35,58 @@ final class ScreenshotTests: XCTestCase {
         sleep(2)
         snap("01-home")
 
-        // The + sheet.
-        let plus = app.buttons["Add and tools"]
-        if plus.waitForExistence(timeout: 5) {
-            plus.tap()
+        // The + menu.
+        let add = app.buttons["Add"]
+        if add.waitForExistence(timeout: 5) {
+            add.tap()
             sleep(1)
-            snap("02-tools-sheet")
-            app.swipeDown(velocity: .fast)
+            snap("02-add-menu")
+            tapNeutral()
             sleep(1)
         }
 
-        // The chat drawer.
+        // A quick start turns the composer into image mode.
+        let imageChip = app.buttons["Create an image"]
+        if imageChip.waitForExistence(timeout: 5) {
+            imageChip.tap()
+            sleep(1)
+            app.textFields["Message"].typeText("A red brick lighthouse on a rocky coast at dusk, waves breaking over the rocks, 35mm film photo")
+            sleep(1)
+            snap("03-image-mode")
+            let remove = app.buttons["Remove Image mode"]
+            if remove.waitForExistence(timeout: 3) { remove.tap() }
+            app.textFields["Message"].clearAndType("")
+        }
+
+        // The chat list.
         if app.buttons["Chats"].waitForExistence(timeout: 5) {
             app.buttons["Chats"].tap()
             sleep(1)
-            snap("03-drawer")
+            snap("04-drawer")
             if app.buttons["Typed debounce with flush"].waitForExistence(timeout: 5) {
                 app.buttons["Typed debounce with flush"].tap()
             }
         }
         XCTAssertTrue(app.staticTexts["TypeScript"].waitForExistence(timeout: 5), "code blocks must render with their header")
-        snap("04-code-reply")
+        sleep(1)
+        snap("05-code-reply")
+
+        // Reasoning folds above the reply and opens again.
+        let thinking = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Show thinking'")).firstMatch
+        if thinking.waitForExistence(timeout: 3) {
+            thinking.tap()
+            sleep(1)
+            snap("06-thinking")
+        }
 
         // Sources and citations.
         openChat("What's new in Ollama")
+        let searches = app.buttons["Searched the web"]
+        if searches.waitForExistence(timeout: 5) { searches.tap() }
         let tool = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Searched for'")).firstMatch
         if tool.waitForExistence(timeout: 5) { tool.tap() }
-        snap("05-sources")
+        sleep(1)
+        snap("07-sources")
 
         // Send a message and watch it stream.
         let field = app.textFields["Message"]
@@ -65,36 +94,83 @@ final class ScreenshotTests: XCTestCase {
             field.tap()
             field.typeText("How do I time a function?")
             sleep(1)
-            snap("06-typing")
+            snap("08-typing")
             app.buttons["Send"].tap()
-            sleep(1)
-            snap("07-streaming")
-            sleep(3)
-            snap("08-reply")
+            usleep(700_000)
+            snap("09-streaming")
+            sleep(4)
+            snap("10-reply")
         }
 
         // Generated image.
         openChat("Lighthouse at dusk")
-        snap("09-image")
+        snap("11-image")
 
-        // Dark appearance: home, a code reply, the image.
-        XCUIDevice.shared.appearance = .dark
-        let newChat = app.buttons["toolbar.newChat"]
-        if newChat.waitForExistence(timeout: 5) { newChat.tap() }
-        sleep(2)
-        snap("11-dark-home")
-        openChat("Typed debounce with flush")
-        snap("12-dark-code")
-        openChat("What's new in Ollama")
-        snap("13-dark-sources")
-        XCUIDevice.shared.appearance = .light
-
-        // Model dropdown.
+        // Model menu.
         let model = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Model:'")).firstMatch
         if model.waitForExistence(timeout: 5) {
             model.tap()
             sleep(1)
-            snap("10-model-menu")
+            snap("12-model-menu")
+            tapNeutral()
+            sleep(1)
         }
+
+        // Dark appearance: home, a code reply, the chat list, the jump-to-end button.
+        XCUIDevice.shared.appearance = .dark
+        sleep(2)
+        let newChat = app.buttons["toolbar.newChat"]
+        if newChat.waitForExistence(timeout: 5) { newChat.tap() }
+        sleep(2)
+        snap("13-dark-home")
+        openChat("Typed debounce with flush")
+        snap("14-dark-code")
+        app.swipeDown(velocity: .slow)
+        sleep(1)
+        snap("15-dark-jump")
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            sleep(1)
+            snap("16-dark-drawer")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            sleep(1)
+        }
+        XCUIDevice.shared.appearance = .light
+        sleep(1)
+
+        // Live, from a new chat: the composer's glass morphs into mute, the wave and end.
+        // Opt-in (TEST_RUNNER_TOUR_LIVE=1 xcodebuild test ...): it asks for the microphone and speech
+        // recognition, and on a Mac the run then lingered after the tests passed, so CI leaves it out.
+        guard ProcessInfo.processInfo.environment["TOUR_LIVE"] == "1" else { return }
+        if app.buttons["toolbar.newChat"].waitForExistence(timeout: 3) { app.buttons["toolbar.newChat"].tap() }
+        sleep(1)
+        let live = app.buttons["composer.action"]
+        if live.waitForExistence(timeout: 5), live.label == "Talk live" {
+            addUIInterruptionMonitor(withDescription: "permissions") { alert in
+                for label in ["Allow", "OK"] where alert.buttons[label].exists {
+                    alert.buttons[label].tap()
+                    return true
+                }
+                return false
+            }
+            live.tap()
+            sleep(1)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
+            sleep(2)
+            snap("17-live")
+            let end = app.buttons["End Live"]
+            if end.waitForExistence(timeout: 3) { end.tap() }
+            sleep(1)
+            snap("18-after-live")
+        }
+    }
+}
+
+private extension XCUIElement {
+    /// Replaces the field's text (selecting all first).
+    func clearAndType(_ text: String) {
+        guard let current = value as? String, !current.isEmpty else { typeText(text); return }
+        tap()
+        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + text)
     }
 }

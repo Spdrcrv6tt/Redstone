@@ -1,100 +1,99 @@
 import SwiftUI
 
-/// Redstone's look on iOS 26: true black (or white) canvas, Liquid Glass controls floating over content,
-/// one warm accent. Layout follows the conventions of current assistant apps such as Gemini.
+/// Redstone's look on iOS 26: a plain canvas (white or true black), Liquid Glass only on the controls that
+/// float over it, and one warm accent for the actions that matter (send, Live, links).
+///
+/// Glass rules used across the app:
+/// - Buttons use the system `.glass` and `.glassProminent` styles, so they lift, flex and light up under the
+///   finger like the system's own controls. Custom glass shapes (the composer field) use `.interactive()`.
+/// - Glass sits on content, never on other glass. Things that change shape together share one
+///   `GlassEffectContainer` and `glassEffectID`s, so they morph instead of cutting.
 enum Look {
-    static let canvas = Color(light: 0xFFFFFF, dark: 0x000000)
-    static let bubble = Color(light: 0xF0F1F3, dark: 0x232323)
-    static let card = Color(light: 0xF5F5F6, dark: 0x161616)
-    static let hairline = Color(light: 0xE2E2E5, dark: 0x2C2C2E)
+    /// A soft gray page rather than pure black or white (dark matches the Claude app's #151515).
+    static let canvas = Color(light: 0xF7F7F5, dark: 0x151515)
+    static let bubble = Color(light: 0xEAEAE6, dark: 0x2C2D2A)
+    static let card = Color(light: 0xEFEFEC, dark: 0x1E1E1D)
+    static let hairline = Color(light: 0xDEDED9, dark: 0x2E2E2C)
+    /// Reply text: a warm near-black or near-white, easier on the eye than pure.
+    static let prose = Color(light: 0x1F1E1D, dark: 0xEDECE8)
+    /// Source chips in replies.
+    static let chip = Color(light: 0xE4E4DF, dark: 0x0D0D0D)
+    static let chipText = Color(light: 0x5E5D58, dark: 0xC8C9C6)
     static let ember = Color(red: 0.94, green: 0.17, blue: 0.18)
 
-    /// The greeting and "Live" orb gradient, in the Redstone mark's reds warmed toward amber.
+    /// The greeting and glow gradient, in the Redstone mark's reds warmed toward amber.
     static let flame = LinearGradient(
         colors: [Color(red: 1.0, green: 0.48, blue: 0.27), Color(red: 0.94, green: 0.17, blue: 0.18), Color(red: 0.70, green: 0.10, blue: 0.35)],
         startPoint: .leading, endPoint: .trailing)
-}
 
-/// A round Liquid Glass icon button, like the menu button in the top bar.
-struct GlassIconButton: View {
-    let systemImage: String
-    let label: String
-    var size: CGFloat = 44
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: size, height: size)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Circle())
-        .accessibilityLabel(label)
-    }
-}
-
-/// A filled accent circle (send, Live).
-struct AccentCircleButton: View {
-    let systemImage: String
-    let label: String
-    var size: CGFloat = 40
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(Look.ember).interactive(), in: Circle())
-        .accessibilityLabel(label)
-    }
-}
-
-/// A capsule chip with an icon, used for quick actions and mode chips.
-struct GlassChip: View {
-    let title: String
-    let systemImage: String
-    var removable = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage).font(.system(size: 14, weight: .medium))
-                Text(title).font(.subheadline.weight(.medium))
-                if removable {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .accessibilityLabel(removable ? "Remove \(title)" : title)
-    }
+    /// One spring for every glass morph, so the composer, Live and the chat list all move alike.
+    static let morph = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    /// The chat list sliding in and out.
+    static let slide = Animation.spring(response: 0.36, dampingFraction: 0.88)
 }
 
 /// The Redstone mark turning slowly, shown while the model works (the role Gemini's sparkle plays).
+/// Redstone's working animation: three ember dots in a small orbit. Every 0.8 s they step a third of a
+/// turn on a real spring (quick, with a touch of overshoot), drawing in toward the center mid-step and
+/// easing back out, then rest. Snappy steps at an unhurried tempo. With Reduce Motion they hold still and
+/// only fade gently.
 struct ThinkingMark: View {
     var size: CGFloat = 22
-    @State private var spin = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        RedstoneMark()
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(spin ? 360 : 0))
-            .scaleEffect(spin ? 0.9 : 1.05)
-            .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: false), value: spin)
-            .onAppear { spin = true }
-            .accessibilityHidden(true)
+        TimelineView(.animation) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, canvas in
+                Orbit(t: t, still: reduceMotion).draw(in: &ctx, size: canvas)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One frame of the working orbit.
+private struct Orbit {
+    let t: Double
+    let still: Bool
+
+    /// One step every `period` seconds; the spring settles well within it, the rest is a pause.
+    private static let period = 0.8
+    private static let colors = [Color(red: 1.0, green: 0.52, blue: 0.3), Color(red: 0.94, green: 0.17, blue: 0.18), Color(red: 0.72, green: 0.1, blue: 0.22)]
+
+    /// Step response of an underdamped spring (about 8% overshoot, settled in ~0.45 s).
+    private static func spring(_ x: Double) -> Double {
+        let w = 13.0, z = 0.62
+        let wd = w * (1 - z * z).squareRoot()
+        return 1 - exp(-z * w * x) * (cos(wd * x) + (z * w / wd) * sin(wd * x))
+    }
+
+    func draw(in ctx: inout GraphicsContext, size: CGSize) {
+        let c = CGPoint(x: size.width / 2, y: size.height / 2)
+        let side = min(size.width, size.height)
+        let dot = side * 0.26
+        var radius = side * 0.27
+        var angle = -Double.pi / 2
+        var alpha = 1.0
+
+        if still {
+            alpha = 0.7 + 0.3 * (0.5 + 0.5 * sin(t * 2.4))
+        } else {
+            let step = (t / Self.period).rounded(.down)
+            let x = t - step * Self.period
+            angle += (step + Self.spring(x)) * 2 * .pi / 3
+            // Draw in during the first part of the step, then ease back out.
+            let pull = x < 0.34 ? sin(.pi * x / 0.34) : 0
+            radius *= 1 - 0.3 * pull
+        }
+
+        for i in 0..<3 {
+            let a = angle + Double(i) * 2 * .pi / 3
+            let p = CGPoint(x: c.x + CGFloat(cos(a)) * radius, y: c.y + CGFloat(sin(a)) * radius)
+            let rect = CGRect(x: p.x - dot / 2, y: p.y - dot / 2, width: dot, height: dot)
+            ctx.fill(Path(ellipseIn: rect), with: .color(Self.colors[i].opacity(alpha)))
+        }
     }
 }
 
@@ -119,4 +118,68 @@ struct ShimmerText: View {
                 withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1 }
             }
     }
+}
+
+/// Press feedback for solid controls that sit inside glass (where a glass button style would put glass
+/// on glass): a quick springy squeeze.
+struct PressScale: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+/// A quiet icon button for rows of actions on content (under a reply, in a code block). Not glass: glass
+/// is for the controls that float over content, not for the content itself.
+struct RowIconButton: View {
+    let systemImage: String
+    let label: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .regular))
+                .frame(width: 42, height: 42)
+                .contentShape(Rectangle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(label)
+    }
+}
+
+struct ErrorBanner: View {
+    let text: String
+    var dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Look.ember)
+            Text(text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 14)
+    }
+}
+
+struct ShareText: Identifiable {
+    let text: String
+    var id: Int { text.hashValue }
+}
+
+struct IdentifiedURL: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
 }

@@ -36,7 +36,7 @@ struct GeneratedImageView: View {
                         Text(image.error ?? "The image couldn't be generated.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button("Try again") { chat.retryImage(messageId: messageId, imageId: image.id) }
                             .buttonStyle(.bordered)
-                            .disabled(chat.live != nil)
+                            .disabled(chat.liveActive)
                     }
                     .padding()
                 } else {
@@ -118,7 +118,10 @@ struct ImageViewer: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) { dismiss() }
+                        .accessibilityLabel("Close")
+                }
                 ToolbarItemGroup(placement: .bottomBar) {
                     if let image {
                         ShareLink(item: Image(uiImage: image), preview: SharePreview(prompt, image: Image(uiImage: image))) {
@@ -134,7 +137,6 @@ struct ImageViewer: View {
                     }
                 }
             }
-            .toolbarBackground(.visible, for: .bottomBar)
             .alert("Couldn't save", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(saveError ?? "") }
