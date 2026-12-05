@@ -52,6 +52,31 @@ struct ThinkingView: View {
     }
 }
 
+/// The model's reasoning for one reply, in a sheet (opened from the reply's More menu).
+struct ThinkingSheet: View {
+    let text: String
+    let ms: Double?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                MarkdownBody(text: text, sources: [], streaming: false)
+                    .padding(20)
+            }
+            .navigationTitle("Thought for \(ThinkingView.duration(ms))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
 /// Web searches, pages read and photos found during a reply.
 struct ToolActivityView: View {
     let tools: [ToolEvent]

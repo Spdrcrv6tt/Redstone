@@ -107,6 +107,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     static let shared = Speaker()
     var speakingId: String?
     @ObservationIgnored private let synth = AVSpeechSynthesizer()
+    @ObservationIgnored private var onFinish: (() -> Void)?
 
     override init() {
         super.init()
@@ -115,10 +116,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     func toggle(_ markdown: String, id: String) {
         if speakingId == id {
-            synth.stopSpeaking(at: .immediate)
-            speakingId = nil
+            stop()
             return
         }
+        onFinish = nil
         synth.stopSpeaking(at: .immediate)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -129,8 +130,32 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         synth.speak(utterance)
     }
 
+    /// Speak and call done when finished (used by Live).
+    func speak(_ markdown: String, id: String, done: @escaping () -> Void) {
+        synth.stopSpeaking(at: .immediate)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let utterance = AVSpeechUtterance(string: Self.plain(markdown))
+        let preferred = UserDefaults.standard.string(forKey: "voice").flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+        utterance.voice = preferred ?? Self.bestVoice()
+        speakingId = id
+        onFinish = done
+        synth.speak(utterance)
+    }
+
+    func stop() {
+        onFinish = nil
+        synth.stopSpeaking(at: .immediate)
+        speakingId = nil
+    }
+
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        Task { @MainActor in self.speakingId = nil }
+        Task { @MainActor in
+            self.speakingId = nil
+            let done = self.onFinish
+            self.onFinish = nil
+            done?()
+        }
     }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) {

@@ -2,200 +2,260 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The floating Liquid Glass composer. A capsule for a quick question; it grows into a rounded card with
+/// a mode chip, attachments and options for longer text, images and web searches.
 struct ComposerView: View {
     @Bindable var chat: ChatStore
+    @Bindable var composer: ComposerModel
+    var openLive: () -> Void
     @Environment(SettingsStore.self) private var settings
-    @State private var text = ""
-    @State private var attachments: [PendingAttachment] = []
     @State private var photoItems: [PhotosPickerItem] = []
-    @State private var showPhotos = false
-    @State private var showCamera = false
-    @State private var showFiles = false
-    @State private var imageMode = false
     @State private var dictation = Dictation()
     @State private var dictationBase = ""
-    @State private var notice: String?
     @FocusState private var focused: Bool
+    @Namespace private var glass
 
     private var canSend: Bool {
-        imageMode ? !text.trimmed.isEmpty : (!text.trimmed.isEmpty || !attachments.isEmpty)
+        composer.mode == .image ? !composer.text.trimmed.isEmpty : (!composer.text.trimmed.isEmpty || !composer.attachments.isEmpty)
+    }
+
+    private var placeholder: String {
+        switch composer.mode {
+        case .image: return "Describe your image"
+        case .search: return "Search the web for..."
+        case .chat: return "Ask Redstone"
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let notice {
-                Text(notice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+        VStack(alignment: .leading, spacing: 6) {
+            if let notice = composer.notice {
+                Text(notice).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20)
             }
-            if !attachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(attachments) { a in chip(a) }
-                    }
+            GlassEffectContainer(spacing: 12) {
+                Group {
+                    if composer.isExpanded { expanded } else { compact }
                 }
+                .glassEffect(.regular, in: .rect(cornerRadius: composer.isExpanded ? 28 : 30))
+                .glassEffectID("composer", in: glass)
             }
-            if imageMode {
-                imageOptions
-            }
-            HStack(alignment: .bottom, spacing: 10) {
-                addMenu
-                TextField(imageMode ? "Describe the image" : "Message", text: $text, axis: .vertical)
-                    .lineLimit(1...8)
-                    .focused($focused)
-                    .padding(.vertical, 8)
-                    .accessibilityLabel(imageMode ? "Image description" : "Message")
-                trailingButton
-            }
+            .animation(.smooth(duration: 0.28), value: composer.isExpanded)
+            .padding(.horizontal, 14)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.bar, in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color(.separator).opacity(0.5), lineWidth: 0.5))
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
-        .frame(maxWidth: 780)
+        .padding(.bottom, 4)
+        .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
-        .onChange(of: photoItems) { _, items in
-            Task { await addPhotos(items) }
-        }
-        .fullScreenCover(isPresented: $showCamera) {
+        .photosPicker(isPresented: $composer.showPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
+        .onChange(of: photoItems) { _, items in Task { await addPhotos(items) } }
+        .fullScreenCover(isPresented: $composer.showCamera) {
             CameraPicker { image in addImage(image, name: "Photo.jpg") }.ignoresSafeArea()
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $composer.showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { addFiles(urls) }
         }
         .onChange(of: dictation.transcript) { _, t in
-            if dictation.isRecording { text = dictationBase.isEmpty ? t : dictationBase + " " + t }
+            if dictation.isRecording { composer.text = dictationBase.isEmpty ? t : dictationBase + " " + t }
         }
+        .onChange(of: composer.focusTick) { _, _ in focused = true }
     }
 
-    // MARK: Pieces
+    // MARK: Layouts
 
-    private var addMenu: some View {
-        Menu {
-            Section {
-                Button { showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
-                }
-                Button { showFiles = true } label: { Label("Files", systemImage: "folder") }
-            }
-            Section {
-                Picker(selection: Binding(get: { settings.searchMode }, set: { settings.shared.searchMode = $0 })) {
-                    Text("Auto, the model decides").tag("auto")
-                    Text("Search every message").tag("always")
-                    Text("Off").tag("off")
-                } label: {
-                    Label("Web search", systemImage: "globe")
-                }
-                .pickerStyle(.menu)
-                Toggle(isOn: Binding(get: { settings.imageTool }, set: { settings.shared.imageTool = $0 })) {
-                    Label("Let the model create images", systemImage: "wand.and.stars")
-                }
-            }
-            Section {
-                Toggle(isOn: $imageMode.animation(.snappy)) {
-                    Label("Create an image", systemImage: "photo.badge.plus")
-                }
-            }
-        } label: {
-            Image(systemName: imageMode ? "photo.badge.plus" : "plus")
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 34, height: 34)
-                .background(Color(.tertiarySystemFill), in: Circle())
+    private var compact: some View {
+        HStack(spacing: 8) {
+            plusMenu
+            field.padding(.vertical, 14)
+            micButton
+            trailingButton
         }
-        .accessibilityLabel("Add and options")
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
+        .frame(minHeight: 60)
+    }
+
+    private var expanded: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if composer.mode != .chat || !composer.attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if composer.mode != .chat { modeChip }
+                        ForEach(composer.attachments) { attachmentChip($0) }
+                    }
+                }
+            }
+            field
+                .padding(.horizontal, 6)
+            HStack(spacing: 8) {
+                plusMenu
+                if composer.mode == .image { imageOptions }
+                Spacer(minLength: 0)
+                micButton
+                trailingButton
+            }
+        }
+        .padding(12)
+    }
+
+    private var field: some View {
+        TextField(placeholder, text: $composer.text, axis: .vertical)
+            .font(.body)
+            .lineLimit(1...8)
+            .focused($focused)
+            .submitLabel(.return)
+            .accessibilityLabel("Message")
+    }
+
+    // MARK: Controls
+
+    private var plusMenu: some View {
+        Button { composer.showTools = true } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 20, weight: .regular))
+                .frame(width: 40, height: 40)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add and tools")
+        .sheet(isPresented: $composer.showTools) { ToolsSheet(composer: composer) }
+    }
+
+    @ViewBuilder private var micButton: some View {
+        if chat.live == nil {
+            Button {
+                if dictation.isRecording {
+                    dictation.stop()
+                } else {
+                    dictationBase = composer.text.trimmed
+                    Task { if let problem = await dictation.start() { composer.notice = problem } }
+                }
+            } label: {
+                Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
+                    .font(.system(size: 19))
+                    .foregroundStyle(dictation.isRecording ? Look.ember : .primary)
+                    .symbolEffect(.pulse, isActive: dictation.isRecording)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+        }
     }
 
     @ViewBuilder private var trailingButton: some View {
         if chat.live != nil {
-            Button { chat.stop() } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.redstone, in: Circle())
-            }
-            .accessibilityLabel("Stop")
-        } else if canSend || dictation.isRecording {
-            Button(action: submit) {
-                Image(systemName: dictation.isRecording ? "stop.fill" : "arrow.up")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.redstone, in: Circle())
-            }
-            .accessibilityLabel(dictation.isRecording ? "Stop dictation" : imageMode ? "Create image" : "Send")
-            .keyboardShortcut(.return, modifiers: .command)
+            AccentCircleButton(systemImage: "stop.fill", label: "Stop") { chat.stop() }
+                .glassEffectID("action", in: glass)
+        } else if canSend {
+            AccentCircleButton(systemImage: "arrow.up", label: composer.mode == .image ? "Create image" : "Send", action: submit)
+                .glassEffectID("action", in: glass)
+                .keyboardShortcut(.return, modifiers: .command)
         } else {
-            Button {
-                dictationBase = text.trimmed
-                Task {
-                    if let problem = await dictation.start() { notice = problem }
-                }
-            } label: {
-                Image(systemName: "mic")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 34, height: 34)
-                    .background(Color(.tertiarySystemFill), in: Circle())
-            }
-            .accessibilityLabel("Dictate")
+            AccentCircleButton(systemImage: "waveform", label: "Talk live", action: openLive)
+                .glassEffectID("action", in: glass)
         }
+    }
+
+    private var modeChip: some View {
+        let (title, icon) = composer.mode == .image ? ("Image", "photo.badge.plus") : ("Web search", "globe")
+        return Button {
+            withAnimation(.smooth) { composer.mode = .chat }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                Text(title).fontWeight(.medium)
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Look.bubble, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove \(title) mode")
     }
 
     private var imageOptions: some View {
         HStack(spacing: 8) {
-            Picker("Model", selection: Binding(get: { settings.imageQuality }, set: { settings.shared.imageQuality = $0 })) {
-                Text("Photo, about 2 min").tag("photo")
-                Text("Fast, about 1 min").tag("fast")
+            Menu {
+                Picker("Model", selection: Binding(get: { settings.imageQuality }, set: { settings.shared.imageQuality = $0 })) {
+                    Text("Photo, about 2 min").tag("photo")
+                    Text("Fast, about 1 min").tag("fast")
+                }
+            } label: {
+                optionPill(settings.imageQuality == "photo" ? "Photo" : "Fast", "camera.aperture")
             }
-            Picker("Shape", selection: Binding(get: { settings.imageAspect }, set: { settings.shared.imageAspect = $0 })) {
-                Text("Square").tag("square")
-                Text("Portrait").tag("portrait")
-                Text("Landscape").tag("landscape")
-                Text("Wide 16:9").tag("wide")
-                Text("Ultrawide").tag("ultrawide")
+            Menu {
+                Picker("Shape", selection: Binding(get: { settings.imageAspect }, set: { settings.shared.imageAspect = $0 })) {
+                    Text("Square").tag("square")
+                    Text("Portrait").tag("portrait")
+                    Text("Landscape").tag("landscape")
+                    Text("Wide 16:9").tag("wide")
+                    Text("Ultrawide").tag("ultrawide")
+                }
+            } label: {
+                optionPill(settings.imageAspect.capitalized, "aspectratio")
             }
-            Spacer()
         }
-        .pickerStyle(.menu)
-        .font(.footnote)
     }
 
-    private func chip(_ a: PendingAttachment) -> some View {
-        HStack(spacing: 6) {
-            if let preview = a.preview {
-                Image(uiImage: preview).resizable().scaledToFill().frame(width: 30, height: 30).clipShape(RoundedRectangle(cornerRadius: 6))
-            } else {
-                Image(systemName: "doc.text").foregroundStyle(.secondary)
-            }
-            Text(a.path ?? a.name).font(.caption.monospaced()).lineLimit(1).frame(maxWidth: 160)
-            Button {
-                attachments.removeAll { $0.id == a.id }
-            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(a.name)")
+    private func optionPill(_ text: String, _ icon: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+            Text(text)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
         }
-        .padding(6)
-        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .overlay(Capsule().stroke(Look.hairline, lineWidth: 1))
+    }
+
+    private func attachmentChip(_ a: PendingAttachment) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let preview = a.preview {
+                    Image(uiImage: preview).resizable().scaledToFill().frame(width: 64, height: 64)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Image(systemName: "doc.text").foregroundStyle(.secondary)
+                        Text(a.path ?? a.name).font(.caption2.monospaced()).lineLimit(2)
+                    }
+                    .padding(8)
+                    .frame(width: 120, height: 64, alignment: .topLeading)
+                    .background(Look.bubble)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Button {
+                withAnimation(.smooth) { composer.attachments.removeAll { $0.id == a.id } }
+            } label: {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 18)).symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.6))
+            }
+            .buttonStyle(.plain)
+            .offset(x: 6, y: -6)
+            .accessibilityLabel("Remove \(a.name)")
+        }
+        .padding(.top, 6)
+        .padding(.trailing, 6)
     }
 
     // MARK: Actions
 
     private func submit() {
-        if dictation.isRecording {
-            dictation.stop()
-            return
-        }
-        let message = text
-        let files = attachments
-        text = ""
-        attachments = []
-        notice = nil
-        if imageMode {
-            chat.createImage(message)
-        } else {
-            Task { await chat.send(message, attachments: files) }
+        if dictation.isRecording { dictation.stop() }
+        let text = composer.text
+        let files = composer.attachments
+        let mode = composer.mode
+        withAnimation(.smooth) { composer.reset() }
+        switch mode {
+        case .image:
+            chat.createImage(text)
+        case .search:
+            Task { await chat.send(text, attachments: files, searchFirst: true) }
+        case .chat:
+            Task { await chat.send(text, attachments: files) }
         }
     }
 
@@ -210,11 +270,13 @@ struct ComposerView: View {
 
     private func addImage(_ image: UIImage, name: String) {
         if chat.currentModel?.canSee == false {
-            notice = "\(chat.currentModelName) can't see images. Pick a model that lists images in its details."
+            composer.notice = "\(chat.currentModelName) can't see images. Pick a model that lists images in its details."
         }
         let resized = image.resizedToFit(2048)
         guard let jpeg = resized.jpegData(compressionQuality: 0.85) else { return }
-        attachments.append(PendingAttachment(name: name, mimeType: "image/jpeg", kind: "image", data: jpeg.base64EncodedString(), preview: resized.thumbnail(120), size: jpeg.count))
+        withAnimation(.smooth) {
+            composer.attachments.append(PendingAttachment(name: name, mimeType: "image/jpeg", kind: "image", data: jpeg.base64EncodedString(), preview: resized.thumbnail(160), size: jpeg.count))
+        }
     }
 
     private func addFiles(_ urls: [URL]) {
@@ -227,12 +289,14 @@ struct ComposerView: View {
             if type?.conforms(to: .image) == true, let image = UIImage(data: data) {
                 addImage(image, name: url.lastPathComponent)
             } else if data.count <= 1_000_000, let string = String(data: data, encoding: .utf8) {
-                attachments.append(PendingAttachment(name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "text/plain", kind: "text", data: string, size: data.count))
+                withAnimation(.smooth) {
+                    composer.attachments.append(PendingAttachment(name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "text/plain", kind: "text", data: string, size: data.count))
+                }
             } else {
                 skipped.append(url.lastPathComponent)
             }
         }
-        if !skipped.isEmpty { notice = "Not attached (not text or an image, or over 1 MB): " + skipped.joined(separator: ", ") }
+        if !skipped.isEmpty { composer.notice = "Not attached (not text or an image, or over 1 MB): " + skipped.joined(separator: ", ") }
     }
 }
 

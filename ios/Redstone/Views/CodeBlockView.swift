@@ -34,8 +34,7 @@ struct CodeBlockView: View {
             .font(.footnote)
             .buttonStyle(.plain)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color(.tertiarySystemFill))
+            .padding(.vertical, 9)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(streaming ? AttributedString(code) : SyntaxHighlighter.highlight(code, language: fence.lang))
@@ -46,9 +45,9 @@ struct CodeBlockView: View {
                     .padding(12)
             }
         }
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
+        .background(Look.card)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Look.hairline, lineWidth: 0.5))
         .markdownMarginCompat(bottom: 12)
         .fullScreenCover(isPresented: $expanded) {
             CodeScreen(code: code, fence: fence)

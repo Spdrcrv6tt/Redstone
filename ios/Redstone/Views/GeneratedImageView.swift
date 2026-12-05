@@ -24,10 +24,10 @@ struct GeneratedImageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground))
+                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Look.card)
                 if image.status == "done", let url = image.url {
                     RemoteImage(path: url, contentMode: .fit) { ProgressView() }
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
                         .onTapGesture { fullScreen = true }
                         .accessibilityAddTraits(.isButton)
                         .accessibilityLabel("Generated image. \(image.spec.prompt)")

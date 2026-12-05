@@ -82,7 +82,7 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
 
     func patchConversation(_ id: String, title: String?, model: String?, pinned: Bool?) async throws {}
     func deleteConversation(_ id: String) async throws { lock.withLock { _ = store.removeValue(forKey: id) } }
-    func settings() async throws -> SharedSettings { SharedSettings(defaultModel: "qwen4:35b-a3b-64k", searchMode: "auto", imageTool: true) }
+    func settings() async throws -> SharedSettings { SharedSettings(displayName: "John", defaultModel: "qwen4:35b-a3b-64k", searchMode: "auto", imageTool: true) }
     func saveSettings(_ s: SharedSettings) async throws {}
 
     func upload(name: String, mimeType: String, kind: String, path: String?, data: String) async throws -> Attachment {

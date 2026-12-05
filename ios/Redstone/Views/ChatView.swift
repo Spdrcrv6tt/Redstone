@@ -1,85 +1,54 @@
 import SwiftUI
 
-struct ChatView: View {
+/// The conversation screen: floating glass top bar, the thread (or the home greeting), floating composer.
+struct ChatScreen: View {
     @Bindable var chat: ChatStore
-    var showChats: () -> Void
+    @Bindable var composer: ComposerModel
+    let showsMenuButton: Bool
+    var openDrawer: () -> Void
     @Environment(Session.self) private var session
     @Environment(SettingsStore.self) private var settings
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var liveMode = false
     @State private var exportText: String?
     @State private var confirmDelete = false
     @State private var renaming = false
     @State private var renameText = ""
 
+    private var isHome: Bool { chat.messages.isEmpty && chat.live == nil && !chat.loadingConversation }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    if chat.messages.isEmpty && chat.live == nil {
-                        EmptyChat(chat: chat)
-                    }
-                    if chat.loadingConversation {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
-                    }
-                    ForEach(chat.messages) { m in
-                        MessageRow(message: m, chat: chat, isLast: m.id == lastAssistantId)
-                            .equatable()
-                            .id(m.id)
-                    }
-                    if let live = chat.live {
-                        AssistantBody(message: live.message, streaming: live.message.stats == nil && live.message.error == nil, chat: chat)
-                            .id("live")
-                    }
-                    Color.clear.frame(height: 4).id("bottom")
-                }
-                .frame(maxWidth: 760)
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .frame(maxWidth: .infinity)
-            }
-            .defaultScrollAnchor(.bottom)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: chat.sendCount) { _, _ in
-                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            .onChange(of: chat.selectedId) { _, _ in
-                proxy.scrollTo("bottom", anchor: .bottom)
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 6) {
-                if let error = chat.error {
-                    ErrorBanner(text: error) { chat.error = nil }
-                }
-                ComposerView(chat: chat)
-            }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                ModelMenu(chat: chat)
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if sizeClass == .compact {
-                    Button { chat.newChat() } label: { Image(systemName: "square.and.pencil") }
-                        .accessibilityLabel("New chat")
-                }
-                if chat.selectedId != nil {
-                    Menu {
-                        Button { exportText = MarkdownExport.text(title: chat.title, messages: chat.messages) } label: {
-                            Label("Share chat", systemImage: "square.and.arrow.up")
-                        }
-                        Button {
-                            renameText = chat.title
-                            renaming = true
-                        } label: { Label("Rename", systemImage: "pencil") }
-                        Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("Chat options")
+        NavigationStack {
+            ZStack {
+                Look.canvas.ignoresSafeArea()
+                if isHome {
+                    HomeView(chat: chat, composer: composer)
+                } else {
+                    thread
+                    // While a reply is being written, the ember glow rises behind the composer.
+                    EmberGlow(intensity: 0.55)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .ignoresSafeArea()
+                        .opacity(chat.live != nil || liveMode ? 1 : 0)
+                        .animation(.smooth(duration: 0.8), value: chat.live != nil || liveMode)
                 }
             }
+            .safeAreaBar(edge: .bottom) {
+                VStack(spacing: 8) {
+                    if let error = chat.error {
+                        ErrorBanner(text: error) { chat.error = nil }
+                    }
+                    if liveMode {
+                        LiveBar(chat: chat) { withAnimation(.smooth) { liveMode = false } }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else {
+                        ComposerView(chat: chat, composer: composer) { withAnimation(.smooth) { liveMode = true } }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+            }
+            .toolbar { toolbar }
+            .toolbarTitleDisplayMode(.inline)
+            .navigationTitle("")
         }
         .sheet(item: Binding(get: { exportText.map { ShareText(text: $0) } }, set: { exportText = $0?.text })) { item in
             ShareSheet(items: [item.text])
@@ -104,9 +73,104 @@ struct ChatView: View {
         }
     }
 
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        if showsMenuButton {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: openDrawer) { Image(systemName: "line.3.horizontal") }
+                    .accessibilityLabel("Chats")
+            }
+        }
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                ModelMenuItems(chat: chat)
+            } label: {
+                HStack(spacing: 4) {
+                    Text(chat.currentModel.map(ModelNames.short) ?? chat.currentModelName)
+                        .font(.headline.weight(.regular))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+            }
+            .accessibilityLabel("Model: \(chat.currentModelName)")
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                chat.newChat()
+                composer.reset()
+            } label: { Image(systemName: "square.and.pencil") }
+                .accessibilityLabel("New chat")
+            if chat.selectedId != nil {
+                Menu {
+                    Button { exportText = MarkdownExport.text(title: chat.title, messages: chat.messages) } label: {
+                        Label("Share chat", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        renameText = chat.title
+                        renaming = true
+                    } label: { Label("Rename", systemImage: "pencil") }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("Chat options")
+            }
+        }
+    }
+
+    private var thread: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    if chat.loadingConversation {
+                        ThinkingMark(size: 26).frame(maxWidth: .infinity).padding(.top, 60)
+                    }
+                    ForEach(chat.messages) { m in
+                        MessageRow(message: m, chat: chat, isLast: m.id == lastAssistantId)
+                            .equatable()
+                            .id(m.id)
+                    }
+                    if let live = chat.live {
+                        AssistantBody(message: live.message, streaming: live.message.stats == nil && live.message.error == nil, chat: chat)
+                            .id("live")
+                    }
+                    if lastAssistantId != nil {
+                        Text("Redstone runs on your PC. Models can make mistakes, so check what matters.")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, -12)
+                    }
+                    Color.clear.frame(height: 2).id("bottom")
+                }
+                .frame(maxWidth: 740)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .onChange(of: chat.sendCount) { _, _ in
+                withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: chat.selectedId) { _, _ in proxy.scrollTo("bottom", anchor: .bottom) }
+        }
+    }
+
     private var lastAssistantId: String? {
         guard chat.live == nil, let last = chat.messages.last, !last.isUser else { return nil }
         return last.id
+    }
+}
+
+/// Short display names for model tags, the way assistant apps label their models.
+enum ModelNames {
+    static func short(_ m: ModelInfo) -> String {
+        let base = m.name.split(separator: ":").first.map(String.init) ?? m.name
+        let pretty = base.replacingOccurrences(of: "qwen", with: "Qwen").replacingOccurrences(of: "gemma", with: "Gemma")
+            .replacingOccurrences(of: "llama", with: "Llama").replacingOccurrences(of: "deepseek", with: "DeepSeek")
+        return m.parameterSize.isEmpty ? pretty : "\(pretty) \(m.parameterSize)"
     }
 }
 
@@ -115,43 +179,21 @@ struct ShareText: Identifiable {
     var id: Int { text.hashValue }
 }
 
-private struct EmptyChat: View {
-    let chat: ChatStore
-    @Environment(SettingsStore.self) private var settings
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RedstoneMark().frame(width: 36, height: 36).padding(.bottom, 6)
-            Text(greeting).font(.title.weight(.semibold))
-            if let m = chat.currentModel {
-                Text("\(m.name): \(m.details)").font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.top, 80)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var greeting: String {
-        if let name = settings.shared.displayName, !name.isEmpty { return "What are we working on, \(name)?" }
-        return "What are we working on?"
-    }
-}
-
 struct ErrorBanner: View {
     let text: String
     var dismiss: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Look.ember)
             Text(text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) { Image(systemName: "xmark").font(.footnote.weight(.semibold)) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")
         }
-        .padding(12)
-        .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 12)
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .padding(.horizontal, 16)
     }
 }
 

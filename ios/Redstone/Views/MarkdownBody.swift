@@ -97,7 +97,7 @@ enum MarkdownBlocks {
 extension Theme {
     static let redstone = Theme()
         .text {
-            FontSize(16)
+            FontSize(17)
         }
         .code {
             FontFamilyVariant(.monospaced)
@@ -105,7 +105,7 @@ extension Theme {
             BackgroundColor(Color(.tertiarySystemFill))
         }
         .link {
-            ForegroundColor(.redstone)
+            ForegroundColor(Look.ember)
         }
         .strong {
             FontWeight(.semibold)

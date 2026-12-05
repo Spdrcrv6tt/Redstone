@@ -130,7 +130,8 @@ final class ChatStore {
 
     // MARK: Sending
 
-    func send(_ text: String, attachments: [PendingAttachment]) async {
+    /// `searchFirst` searches the web for this one message regardless of the search setting.
+    func send(_ text: String, attachments: [PendingAttachment], searchFirst: Bool = false) async {
         guard live == nil else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
@@ -145,7 +146,9 @@ final class ChatStore {
             for a in attachments {
                 ids.append(try await api.upload(name: a.name, mimeType: a.mimeType, kind: a.kind, path: a.path, data: a.data).id)
             }
-            start(conversationId, TurnBody(action: "send", content: trimmed, attachmentIds: ids, settings: turnSettings()))
+            var s = turnSettings()
+            if searchFirst { s.searchMode = "always" }
+            start(conversationId, TurnBody(action: "send", content: trimmed, attachmentIds: ids, settings: s))
         } catch {
             messages.removeAll { $0.id == optimistic.id }
             handle(error)

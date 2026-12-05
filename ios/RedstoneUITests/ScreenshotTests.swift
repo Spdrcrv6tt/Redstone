@@ -18,59 +18,71 @@ final class ScreenshotTests: XCTestCase {
         add(shot)
     }
 
+    private func openChat(_ title: String) {
+        let menu = app.buttons["Chats"]
+        if menu.waitForExistence(timeout: 5) { menu.tap() }
+        let row = app.buttons[title]
+        if row.waitForExistence(timeout: 5) { row.tap() }
+        sleep(1)
+    }
+
     func testTour() {
         XCTAssertTrue(app.textFields["Message"].waitForExistence(timeout: 10))
-        snap("01-new-chat")
+        sleep(2)
+        snap("01-home")
 
-        // Open the chat list and the code conversation.
-        if app.navigationBars.buttons["Chats"].exists { app.navigationBars.buttons["Chats"].tap() }
-        else if app.buttons["BackButton"].exists { app.buttons["BackButton"].tap() }
-        let codeChat = app.staticTexts["Typed debounce with flush"]
-        if codeChat.waitForExistence(timeout: 5) {
-            snap("02-chat-list")
-            codeChat.tap()
+        // The + sheet.
+        let plus = app.buttons["Add and tools"]
+        if plus.waitForExistence(timeout: 5) {
+            plus.tap()
+            sleep(1)
+            snap("02-tools-sheet")
+            app.swipeDown(velocity: .fast)
+            sleep(1)
+        }
+
+        // The chat drawer.
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            sleep(1)
+            snap("03-drawer")
+            if app.buttons["Typed debounce with flush"].waitForExistence(timeout: 5) {
+                app.buttons["Typed debounce with flush"].tap()
+            }
         }
         XCTAssertTrue(app.staticTexts["TypeScript"].waitForExistence(timeout: 5), "code blocks must render with their header")
-        snap("03-code-reply")
+        snap("04-code-reply")
 
         // Sources and citations.
-        if app.navigationBars.buttons["Chats"].exists { app.navigationBars.buttons["Chats"].tap() }
-        let searchChat = app.staticTexts["What's new in Ollama"]
-        if searchChat.waitForExistence(timeout: 5) {
-            searchChat.tap()
-            let tool = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Searched for'")).firstMatch
-            if tool.waitForExistence(timeout: 5) { tool.tap() }
-            snap("04-sources")
-        }
+        openChat("What's new in Ollama")
+        let tool = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Searched for'")).firstMatch
+        if tool.waitForExistence(timeout: 5) { tool.tap() }
+        snap("05-sources")
 
         // Send a message and watch it stream.
         let field = app.textFields["Message"]
         if field.waitForExistence(timeout: 5) {
             field.tap()
             field.typeText("How do I time a function?")
+            sleep(1)
+            snap("06-typing")
             app.buttons["Send"].tap()
             sleep(1)
-            snap("05-streaming")
+            snap("07-streaming")
             sleep(3)
-            snap("06-reply")
+            snap("08-reply")
         }
 
         // Generated image.
-        if app.navigationBars.buttons["Chats"].exists { app.navigationBars.buttons["Chats"].tap() }
-        let imageChat = app.staticTexts["Lighthouse at dusk"]
-        if imageChat.waitForExistence(timeout: 5) {
-            imageChat.tap()
-            sleep(1)
-            snap("07-image")
-        }
+        openChat("Lighthouse at dusk")
+        snap("09-image")
 
-        // Model menu.
+        // Model dropdown.
         let model = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Model:'")).firstMatch
         if model.waitForExistence(timeout: 5) {
             model.tap()
             sleep(1)
-            snap("08-model-menu")
-            app.tap()
+            snap("10-model-menu")
         }
     }
 }

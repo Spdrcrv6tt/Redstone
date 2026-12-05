@@ -17,8 +17,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Xcode
-        run: xcodebuild -version
+      - name: Xcode 26
+        run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XC" ]; then echo "No Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list runtimes | grep -i ios
 
       - name: Generate project
         run: |
