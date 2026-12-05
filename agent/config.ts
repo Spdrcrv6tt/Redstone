@@ -10,7 +10,9 @@ export const DATA = process.env.REDSTONE_AGENT_DATA || path.join(HOME, ".redston
 export const SHARED = process.env.REDSTONE_DATA_DIR || "D:\\OLLAMA_HOST\\redstone-data";
 export const OLLAMA = (process.env.REDSTONE_OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
 export const MODEL = process.env.REDSTONE_CODE_MODEL || "qwen4:35b-a3b-64k";
-export const CONTEXT = Number(process.env.REDSTONE_CODE_CONTEXT || 65536);
+/** The window of the shared model tag (its Modelfile sets num_ctx 131072 since Dec 5, 2026; the name kept "-64k" so
+ *  saved settings and sessions still match). Everyone must use the same size, or Ollama reloads the model. */
+export const CONTEXT = Number(process.env.REDSTONE_CODE_CONTEXT || 131072);
 export const PORT = Number(process.env.REDSTONE_AGENT_PORT || 3020);
 export const KEEP_ALIVE = "30m";
 
@@ -30,10 +32,34 @@ export const RG =
     path.join(HOME, "AppData\\Roaming\\npm\\node_modules\\@qwen-code\\qwen-code\\vendor\\ripgrep\\x64-win32\\rg.exe"),
   ]) || "rg";
 
-/** Most output any one tool result puts in front of the model (characters). */
+/** Most output any one tool result puts in front of the model (characters), as a last resort. */
 export const MAX_TOOL_OUTPUT = 24_000;
 /** Steps (model calls) one user message may take before the agent stops and reports. */
 export const MAX_STEPS = 120;
+/** Steps a helper (the task tool) may take. */
+export const MAX_TASK_STEPS = 50;
+
+// Context budget (characters in the window per tool result; the rest goes to a file the model can read).
+export const BUDGET = {
+  shell: 6_000,
+  read: 20_000,
+  /** A large file read without a range: this much of its start, plus an outline of the rest. */
+  readPreview: 8_000,
+  fetch: 6_000,
+  grepLines: 80,
+  globFiles: 100,
+  editSnippet: 1_500,
+  taskReport: 8_000,
+};
+/** Share of the window at which old tool results are cleared (one re-read of the context, a few seconds). */
+export const CLEAR_AT = Number(process.env.REDSTONE_CODE_CLEAR_AT || 0.35);
+/** Growth (share of the window) needed after one clearing pass before the next: each pass makes the model re-read
+ *  the context after the first cleared result once, so passes are kept apart. */
+export const CLEAR_GAP = Number(process.env.REDSTONE_CODE_CLEAR_GAP || 0.12);
+/** Share of the window at which the conversation is summarized. */
+export const COMPACT_AT = Number(process.env.REDSTONE_CODE_COMPACT_AT || 0.8);
+/** Tool results kept whole when old ones are cleared. */
+export const KEEP_RESULTS = 5;
 
 /** Reasoning (characters, about 6K tokens or a minute) allowed in one step before it must act. */
 export const THINK_LIMIT = Number(process.env.REDSTONE_CODE_THINK_LIMIT || 24_000);

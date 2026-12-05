@@ -4,11 +4,13 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { blockedCommand, blockedPath } from "./guard.ts";
+import { Spill } from "./context.ts";
+import { blockedCommand, blockedContent, blockedPath, blockedUrl } from "./guard.ts";
 import { clip, IMPLS, type ToolContext, type Todo } from "./tools.ts";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "rc-tools-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
+const spills = new Spill(path.join(dir, ".spill"));
 
 function ctx(extra: Partial<ToolContext> = {}): ToolContext & { todos: Todo[] } {
   const c = {
@@ -22,6 +24,8 @@ function ctx(extra: Partial<ToolContext> = {}): ToolContext & { todos: Todo[] } 
     todo(items: Todo[]) {
       c.todos = items;
     },
+    spill: (label: string, text: string) => spills.save(label, text),
+    reads: new Map<string, number>(),
     ...extra,
   };
   return c;
@@ -234,4 +238,74 @@ test("write creates folders; read of a missing file fails cleanly", async () => 
   assert.ok(existsSync(path.join(dir, "deep/er/new.txt")));
   const r = await IMPLS.read({ path: "nope.txt" }, c);
   assert.equal(r.ok, false);
+});
+
+test("ComfyUI and Ollama model loading are blocked; Redstone's own comfy.ts and Ollama reads are not", async () => {
+  assert.ok(blockedCommand("curl -s http://127.0.0.1:8188/prompt -d @wf.json"));
+  assert.ok(blockedCommand('schtasks /Run /TN "Redstone ComfyUI"'));
+  assert.ok(blockedCommand("python main.py --listen 127.0.0.1 --port 8188"));
+  assert.ok(blockedCommand("ollama run llama3.3:70b"));
+  assert.ok(blockedCommand("ollama.exe pull qwen3:8b"));
+  assert.ok(blockedCommand(`curl http://127.0.0.1:11434/api/generate -d '{"model":"x"}'`));
+  assert.equal(blockedCommand("ollama list"), null);
+  assert.equal(blockedCommand("curl -s http://127.0.0.1:11434/api/tags"), null);
+  assert.equal(blockedCommand("cat src/server/comfy.ts && grep -n comfy src/app/api/comfy-output/route.ts"), null);
+  assert.ok(blockedPath("D:\\Downloads\\ComfyUI_windows_portable\\ComfyUI\\main.py"));
+  assert.ok(blockedPath("C:\\Users\\John McAllister\\.claude\\projects\\C--Users-John-McAllister\\memory\\reference_comfyui.md"));
+  assert.equal(blockedPath("D:\\OLLAMA_HOST\\Redstone-v2\\src\\server\\comfy.ts"), null);
+  assert.ok(blockedUrl("http://localhost:8188/view?filename=a.png"));
+  assert.equal(blockedUrl("https://example.com/page"), null);
+  assert.ok(blockedContent("import requests\nrequests.post('http://127.0.0.1:8188/prompt', json=wf)\n"));
+  assert.equal(blockedContent('export const OLLAMA = "http://127.0.0.1:11434";\n'), null);
+  assert.ok(blockedContent("HOST, PORT = ('127.0.0.1', 8188)\n"));
+  assert.equal(blockedContent("## guard.ts\nBlocks ComfyUI (port 8188) and Ollama model loading for the agent.\n"), null);
+  const w = await IMPLS.write({ path: "gen.py", content: "import json, urllib.request\nURL = 'http://127.0.0.1:8188/prompt'\n" }, ctx());
+  assert.equal(w.ok, false);
+  assert.match(w.output, /ComfyUI/);
+  assert.equal(existsSync(path.join(dir, "gen.py")), false);
+  const f = await IMPLS.web_fetch({ url: "http://127.0.0.1:8188/system_stats" }, ctx());
+  assert.equal(f.ok, false);
+});
+
+test("long command output: start and end in context, all of it in a file", async () => {
+  const r = await IMPLS.bash({ command: "seq 1 30000" }, ctx());
+  assert.ok(r.output.length < 7_000, `output was ${r.output.length} characters`);
+  assert.match(r.output, /^1\n2\n/);
+  assert.match(r.output, /30000$/);
+  const file = r.output.match(/are in (.+?\.txt);/)?.[1];
+  assert.ok(file && existsSync(file), "spill file named in the output");
+  assert.equal(readFileSync(file!, "utf8").split("\n").length, 30000);
+});
+
+test("a big file read whole: its start and an outline; the same read again is skipped until it changes", async () => {
+  const src = [];
+  for (let i = 0; i < 60; i++) src.push(`export function handler${i}(req: Request) {`, ...Array.from({ length: 30 }, (_, j) => `  const v${j} = compute(${i}, ${j}); // some work here`), "}", "");
+  writeFileSync(path.join(dir, "big.ts"), src.join("\n"));
+  const c = ctx();
+  const r = await IMPLS.read({ path: "big.ts" }, c);
+  assert.equal(r.ok, true);
+  assert.ok(r.output.length < 14_000, `preview was ${r.output.length} characters`);
+  assert.match(r.output, /has 1,9\d\d lines/);
+  assert.match(r.output, /\d+: export function handler59\(req: Request\) \{/);
+  const again = await IMPLS.read({ path: "big.ts" }, c);
+  assert.match(again.output, /hasn't changed since you read it/);
+  const part = await IMPLS.read({ path: "big.ts", offset: 1800, limit: 20 }, c);
+  assert.match(part.output, /^1800\t/);
+  await new Promise((res) => setTimeout(res, 20));
+  writeFileSync(path.join(dir, "big.ts"), src.join("\n") + "\n// changed\n");
+  const fresh = await IMPLS.read({ path: "big.ts" }, c);
+  assert.doesNotMatch(fresh.output, /hasn't changed/);
+});
+
+test("grep shows 80 lines and saves the rest; paths are relative to the folder searched", async () => {
+  const lines = Array.from({ length: 300 }, (_, i) => `needle number ${i}`);
+  await IMPLS.bash({ command: "mkdir -p gr/sub" }, ctx());
+  writeFileSync(path.join(dir, "gr", "sub", "many.txt"), lines.join("\n"));
+  const r = await IMPLS.grep({ pattern: "needle", path: "gr" }, ctx());
+  assert.match(r.output, /^\d+ lines in 1 files, in /);
+  assert.match(r.output, /\nsub[\\/]many\.txt:1:needle number 0\n/);
+  assert.match(r.output, /\[\d+ more lines in .+\.txt;/);
+  assert.ok(r.output.split("\n").length < 90);
+  const g = await IMPLS.glob({ pattern: "**/*.txt", path: "gr" }, ctx());
+  assert.match(g.output, /\nsub[\\/]many\.txt$/);
 });

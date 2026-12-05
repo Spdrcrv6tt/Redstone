@@ -17,16 +17,52 @@ const RULES: Rule[] = [
   { test: /credentials\.json|service[-_]account.*\.json/i, why: "it holds credentials" },
 ];
 
+const NO_COMFY =
+  "John doesn't allow Redstone Code to use ComfyUI: it loads image models onto the same GPU you run on and stalls everything. Use placeholder images, or ask John to make images in Redstone chat";
+
+/** The 4090 runs the model itself. ComfyUI next to it stalled a session for good on Dec 5, 2026, so these are
+ *  blocked whatever the request says: the install, its port, its scheduled task ("Redstone ComfyUI"), and
+ *  Ollama's model loading. Source files that merely mention it (Redstone's own comfy.ts) stay readable. */
+const GPU_RULES: Rule[] = [
+  { test: /comfy[\s_-]?ui/i, why: NO_COMFY },
+  { test: /:8188\b|--port[\s=]+8188\b/i, why: NO_COMFY },
+  {
+    test: /\bollama(?:\.exe)?["']?\s+(?:run|pull|push|create|cp|rm|stop|serve|launch)\b/i,
+    why: "loading, unloading or changing Ollama models takes the GPU from the model you run on",
+  },
+  {
+    test: /:11434\/api\/(?:generate|chat|pull|push|create|copy|delete|embed|embeddings)\b/i,
+    why: "Ollama's API serves the model you run on; calling it can unload or replace that model",
+  },
+];
+
+/** What a file may not contain: a script that drives ComfyUI (its address). Prose that names it is fine. */
+const CONTENT_RULES: Rule[] = [{ test: /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)["']?\s*[:,]\s*["']?8188\b/i, why: NO_COMFY }];
+
 /** Why a path is off limits, or null. */
 export function blockedPath(p: string): string | null {
   const full = path.resolve(p);
   for (const r of RULES) if (r.test.test(full) || r.test.test(p)) return r.why;
+  if (GPU_RULES[0].test.test(full) || GPU_RULES[0].test.test(p)) return GPU_RULES[0].why;
   return null;
 }
 
 /** Why a shell command is off limits, or null. Best effort: it looks for blocked paths in the text. */
 export function blockedCommand(cmd: string): string | null {
   for (const r of RULES) if (r.test.test(cmd)) return r.why;
+  for (const r of GPU_RULES) if (r.test.test(cmd)) return r.why;
   if (/\bgit\s+add\s+(-A|--all)\b/.test(cmd) && /truelocal/i.test(cmd)) return "never `git add -A` in truelocal";
+  return null;
+}
+
+/** Why a URL is off limits (ComfyUI, Ollama's model endpoints), or null. */
+export function blockedUrl(url: string): string | null {
+  for (const r of GPU_RULES) if (r.test.test(url)) return r.why;
+  return null;
+}
+
+/** Why text written to a file is off limits (a script that would drive ComfyUI), or null. */
+export function blockedContent(text: string): string | null {
+  for (const r of CONTENT_RULES) if (r.test.test(text)) return r.why;
   return null;
 }

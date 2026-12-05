@@ -13,7 +13,7 @@ export interface Settings {
   systemPrompt: string;
   /** null = the model's own default. */
   temperature: number | null;
-  /** null = the model's own context window (the -64k Qwen4 tag already sets 64K). */
+  /** null = the model's own context window (the Qwen4 tag sets 128K; it kept its "-64k" name). */
   numCtx: number | null;
   /** Reasoning level per model name; missing = the model's default. */
   think: Record<string, ThinkLevel>;

@@ -14,7 +14,7 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
   Cycles/Eevee renders, ComfyUI, big builds), runs through the hub:
   `~/Nord/hub/hub run --mem <GB> [--vram <GB>] --who CODE --what "<job>" -- <command>`
   (`--sh` for a quoted shell string). `~/Nord/hub/hub status` shows free memory. Guide: `~/Nord/hub/README.md`.
-- The 4090 is mostly taken by Ollama (that's you). Don't load other large models.
+- The 4090 is taken by Ollama (that's you). Never put anything else on it: no other AI models, no GPU renders.
 - Stop processes only by a PID you've checked (`Stop-Process -Id <pid> -Force` in the powershell tool), never by name.
 
 ## Programs
@@ -52,10 +52,8 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
 - Web pages you build: check them with `shot.mjs` (above) and look at the PNGs before saying they're done.
 
 ## Images
-- AI images: ComfyUI (FLUX, Z-Image) in `D:\Downloads\ComfyUI_windows_portable`, API at http://127.0.0.1:8188 when
-  running. Only when John asks for generated images, never on your own: it shares the GPU with the model you run
-  on, both slow to a crawl and you stall (Dec 5: a website job queued Z-Image photos and the session died). When he
-  asks, tell him first that you'll pause while it runs, and go through the hub with `--vram`.
+- AI-generated images are not available to you: ComfyUI and other image models would stall the GPU you run
+  on, so they are blocked. Use placeholders, or images John gives you.
 - Look at any image with `read`; take a screenshot of the desktop with `screenshot`.
 
 ## The desktop

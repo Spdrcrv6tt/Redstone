@@ -1,12 +1,34 @@
 // A Redstone Code session: the conversation with the model, the tool loop, and an event log the apps can
 // replay and follow. Sessions live on this PC and keep working when no app is connected.
+//
+// Context: the window is managed every step (context.ts). Old reasoning is never sent back, long output goes to
+// files, old tool results are cleared in one pass at CLEAR_AT, and the session is summarized at COMPACT_AT with
+// the full transcript kept on disk. The task tool runs a helper in a fresh context and keeps only its report.
+// An idle session's cache leaves the GPU on its own: llama.cpp moves it to system RAM when another session or
+// chat takes the model (LLAMA_ARG_CACHE_RAM), and the transcript on disk can always rebuild it.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { CONTEXT, DATA, KEEP_ALIVE, MAX_STEPS, MODEL, OLLAMA, STALL_MS, THINK_LIMIT } from "./config.ts";
-import { COMPACT_PROMPT, systemPrompt } from "./prompt.ts";
-import { IMPLS, TOOL_DEFS, type Todo } from "./tools.ts";
+import {
+  BUDGET,
+  CLEAR_AT,
+  CLEAR_GAP,
+  COMPACT_AT,
+  CONTEXT,
+  DATA,
+  KEEP_ALIVE,
+  KEEP_RESULTS,
+  MAX_STEPS,
+  MAX_TASK_STEPS,
+  MODEL,
+  OLLAMA,
+  STALL_MS,
+  THINK_LIMIT,
+} from "./config.ts";
+import { clearOld, estimate, fit, recentSteps, Spill, transcript, wire, type Msg, type ToolCall } from "./context.ts";
+import { COMPACT_PROMPT, systemPrompt, taskPrompt } from "./prompt.ts";
+import { IMPLS, TASK_TOOL_DEFS, TOOL_DEFS, type Todo, type ToolContext, type ToolResult } from "./tools.ts";
 
 export type Think = false | "low" | "medium" | "high";
 export type Mode = "auto";
@@ -23,38 +45,51 @@ export interface Meta {
   updatedAt: number;
   status: "idle" | "running";
   todos: Todo[];
+  /** Context in use after the last step (tokens), and the window it's counted against. */
   promptTokens?: number;
+  contextLimit?: number;
+  /** Files written or edited in this session, newest last. */
+  files?: string[];
 }
 
-interface ToolCall {
-  function: { name: string; arguments: Record<string, unknown> | string };
-}
-
-interface Msg {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string;
-  thinking?: string;
-  tool_calls?: ToolCall[];
-  tool_name?: string;
-  images?: string[];
-}
-
-/** Saved events have a sequence number; `delta` and `ping` are live only. */
+/** Saved events have a sequence number; `delta` and `ping` are live only. Tool events with `parent` belong to
+ *  a helper working on that task call. */
 export type AgentEvent = { seq?: number; at: number } & (
   | { t: "user"; text: string }
   | { t: "assistant"; text: string; thinking?: string; ms: number; tokens?: number; tps?: number }
-  | { t: "tool"; id: string; name: string; args: Record<string, unknown> }
-  | { t: "tool_result"; id: string; name: string; ok: boolean; output: string; meta?: Record<string, unknown> }
+  | { t: "tool"; id: string; name: string; args: Record<string, unknown>; parent?: string }
+  | { t: "tool_result"; id: string; name: string; ok: boolean; output: string; meta?: Record<string, unknown>; parent?: string }
   | { t: "todo"; items: Todo[] }
   | { t: "status"; status: "idle" | "running" }
   | { t: "error"; message: string }
   | { t: "compacted"; summary: string }
+  | { t: "context"; action: "cleared" | "compacted"; before: number; after: number; limit: number }
   | { t: "delta"; kind: "text" | "thinking"; d: string }
   | { t: "ping" }
 );
 
+/** One tool loop: the session's own conversation, or a helper's for a task call. */
+interface Run {
+  history: Msg[];
+  tools: typeof TOOL_DEFS;
+  maxSteps: number;
+  ctx: ToolContext;
+  /** A helper's task call id. Its tool rows carry it, and its text isn't streamed as the reply. */
+  parent?: string;
+  /** A helper out of room: its next answer is its report. */
+  wrapUp?: boolean;
+  /** Context size right after the last clearing pass (a helper's own; the session keeps its own). */
+  lastClear?: number;
+}
+
 const sessions = new Map<string, Session>();
 const dir = (id: string) => path.join(DATA, "sessions", id);
+const toolChars = new Map<unknown, number>();
+const fixedChars = (tools: unknown) => {
+  let n = toolChars.get(tools);
+  if (n === undefined) toolChars.set(tools, (n = JSON.stringify(tools).length));
+  return n;
+};
 
 export function listSessions(): Meta[] {
   const root = path.join(DATA, "sessions");
@@ -100,6 +135,7 @@ export function createSession(opts: { cwd?: string; title?: string; think?: Thin
     updatedAt: now,
     status: "idle",
     todos: [],
+    contextLimit: CONTEXT,
   };
   const s = new Session(meta, [{ role: "system", content: systemPrompt({ cwd, model: meta.model }) }], []);
   s.save();
@@ -115,6 +151,14 @@ export class Session {
   private queue: string[] = [];
   private abort: AbortController | null = null;
   private seen = new Map<string, number>();
+  /** Reads still in the model's context (cleared with old results), so an unchanged file isn't sent twice. */
+  private reads = new Map<string, number>();
+  private spill: Spill;
+  /** Real tokens per estimated token, learned from every model call. */
+  private ratio = 1;
+  /** Context size right after the last clearing pass: the next pass waits until the context has grown well past
+   *  it, so the model re-reads its context once per pass instead of on every step. */
+  private lastClear = 0;
   /** The last screenshot's geometry (for computer clicks). */
   screen: import("./desktop.ts").ScreenMap | null = null;
   /** The reply being written right now, for apps that attach mid-step. */
@@ -124,6 +168,7 @@ export class Session {
     this.meta = meta;
     this.history = history;
     this.events = events;
+    this.spill = new Spill(path.join(dir(meta.id), "out"));
   }
 
   static load(id: string): Session {
@@ -137,6 +182,7 @@ export class Session {
           .map((l) => JSON.parse(l) as AgentEvent)
       : [];
     meta.status = "idle"; // a restart ends whatever was running
+    meta.contextLimit = CONTEXT;
     return new Session(meta, history, events);
   }
 
@@ -203,12 +249,13 @@ export class Session {
         this.history.push({ role: "user", content: `[Working folder: ${this.meta.cwd}]\n${text}` });
         this.save();
         this.abort = new AbortController();
+        const signal = this.abort.signal;
         try {
-          await this.loop(this.abort.signal);
+          await this.loop({ history: this.history, tools: TOOL_DEFS, maxSteps: MAX_STEPS, ctx: this.mainContext(signal) }, signal);
         } catch (e) {
-          if (!this.abort.signal.aborted) this.emit({ t: "error", message: (e as Error).message, at: Date.now() });
+          if (!signal.aborted) this.emit({ t: "error", message: (e as Error).message, at: Date.now() });
         }
-        if (this.abort.signal.aborted) this.emit({ t: "error", message: "Stopped.", at: Date.now() });
+        if (signal.aborted) this.emit({ t: "error", message: "Stopped.", at: Date.now() });
         this.abort = null;
       }
     } finally {
@@ -217,13 +264,14 @@ export class Session {
     }
   }
 
-  private async loop(signal: AbortSignal) {
+  private mainContext(signal: AbortSignal): ToolContext {
     const session = this;
-    const ctx = {
-      cwd: this.meta.cwd,
-      setCwd: (d: string) => {
-        ctx.cwd = d;
-        this.meta.cwd = d;
+    return {
+      get cwd() {
+        return session.meta.cwd;
+      },
+      setCwd(d: string) {
+        session.meta.cwd = d;
       },
       seen: this.seen,
       signal,
@@ -238,40 +286,77 @@ export class Session {
       set screen(v) {
         session.screen = v;
       },
+      spill: (label, text) => this.spill.save(label, text),
+      reads: this.reads,
     };
+  }
+
+  /** A helper's tools: its own folder and read tracking, the session's screen and files. */
+  private helperContext(signal: AbortSignal): ToolContext {
+    const session = this;
+    let cwd = this.meta.cwd;
+    return {
+      get cwd() {
+        return cwd;
+      },
+      setCwd(d: string) {
+        cwd = d;
+      },
+      seen: new Map(),
+      signal,
+      todo: () => undefined,
+      get screen() {
+        return session.screen;
+      },
+      set screen(v) {
+        session.screen = v;
+      },
+      spill: (label, text) => this.spill.save(label, text),
+      reads: new Map(),
+    };
+  }
+
+  /** Steps until the model answers without calling a tool. Returns its last text (a helper's report). */
+  private async loop(run: Run, signal: AbortSignal): Promise<string> {
+    const main = !run.parent;
     let nudges = 0;
-    for (let step = 0; step < MAX_STEPS; step++) {
-      if (signal.aborted) return;
-      if ((this.meta.promptTokens ?? 0) > CONTEXT * 0.75) await this.compact(signal);
+    let last = "";
+    for (let step = 0; step < run.maxSteps; step++) {
+      if (signal.aborted) return last;
+      await this.fitContext(run, signal);
 
       const started = Date.now();
-      const reply = await this.chat(this.history, signal, true);
-      if (reply.promptTokens !== undefined) this.meta.promptTokens = reply.promptTokens + (reply.tokens ?? 0);
+      const reply = await this.chat(run.history, signal, run.wrapUp ? null : run.tools, !main);
+      this.learn(run, reply.promptTokens);
+      if (main && reply.promptTokens !== undefined) this.meta.promptTokens = reply.promptTokens + (reply.tokens ?? 0);
+      // Reasoning stays out of the history: the template would send every old block back on every step.
       const assistant: Msg = { role: "assistant", content: reply.text };
-      // Only the end of long reasoning is kept: it's the conclusion that matters, and it all costs context.
-      if (reply.thinking) assistant.thinking = reply.thinking.length > 4000 ? `...${reply.thinking.slice(-4000)}` : reply.thinking;
-      if (reply.calls.length) assistant.tool_calls = reply.calls;
-      this.history.push(assistant);
-      this.partial = { text: "", thinking: "" };
-      if (reply.text || reply.thinking)
-        this.emit({ t: "assistant", text: reply.text, thinking: reply.thinking || undefined, ms: Date.now() - started, tokens: reply.tokens, tps: reply.tps, at: Date.now() });
-      this.save();
+      if (reply.calls.length && !run.wrapUp) assistant.tool_calls = reply.calls;
+      run.history.push(assistant);
+      if (reply.text) last = reply.text;
+      if (main) {
+        this.partial = { text: "", thinking: "" };
+        if (reply.text || reply.thinking)
+          this.emit({ t: "assistant", text: reply.text, thinking: reply.thinking || undefined, ms: Date.now() - started, tokens: reply.tokens, tps: reply.tps, at: Date.now() });
+        this.save();
+      }
+      if (run.wrapUp) return last;
       if (!reply.calls.length && !reply.text) {
         // Thought without acting (cut off, or ran out of room). Push it to act, twice at most.
         if (nudges++ < 2) {
-          this.history.push({
+          run.history.push({
             role: "user",
-            content: "[Redstone Code, not from John] You've been thinking a long time without acting. Stop deliberating: make the next tool call now, or give John your answer with what you know so far.",
+            content: "[Redstone Code, not from John] You've been thinking a long time without acting. Stop deliberating: make the next tool call now, or give your answer with what you know so far.",
           });
           continue;
         }
-        this.emit({ t: "error", message: "The model kept thinking without acting, so this stopped. Send a message to steer it.", at: Date.now() });
-        return;
+        if (main) this.emit({ t: "error", message: "The model kept thinking without acting, so this stopped. Send a message to steer it.", at: Date.now() });
+        return last;
       }
-      if (!reply.calls.length) return;
+      if (!reply.calls.length) return last;
 
       for (const call of reply.calls) {
-        if (signal.aborted) return;
+        if (signal.aborted) return last;
         const name = call.function.name;
         let args: Record<string, unknown> = {};
         try {
@@ -280,50 +365,165 @@ export class Session {
           args = {};
         }
         const id = randomUUID().slice(0, 8);
-        this.emit({ t: "tool", id, name, args, at: Date.now() });
-        const impl = IMPLS[name];
-        let result;
+        this.emit({ t: "tool", id, name, args, parent: run.parent, at: Date.now() });
+        let result: ToolResult;
         try {
-          result = impl ? await impl(args, ctx) : { ok: false, output: `There's no tool called ${name}.` };
+          if (name === "task" && main) result = await this.task(args, id, signal);
+          else {
+            const impl = IMPLS[name];
+            result = impl ? await impl(args, run.ctx) : { ok: false, output: `There's no tool called ${name}.` };
+          }
         } catch (e) {
+          if (signal.aborted) throw e;
           result = { ok: false, output: `${name} failed: ${(e as Error).message}` };
         }
-        this.emit({ t: "tool_result", id, name, ok: result.ok, output: result.output.slice(0, 6000), meta: result.meta, at: Date.now() });
-        this.history.push({ role: "tool", tool_name: name, content: result.output });
+        this.emit({ t: "tool_result", id, name, ok: result.ok, output: result.output.slice(0, 6000), meta: result.meta, parent: run.parent, at: Date.now() });
+        run.history.push({ role: "tool", tool_name: name, content: result.output });
         if (result.images?.length) {
           // Images ride on a message right after the result (tool messages can't carry them).
-          this.history.push({ role: "user", content: `[Image from ${name}]`, images: result.images });
-          this.pruneImages();
+          run.history.push({ role: "user", content: `[Image from ${name}]`, images: result.images });
+          pruneImages(run.history, 2);
         }
-        this.save();
+        if (main && result.ok && (name === "write" || name === "edit") && typeof result.meta?.path === "string") {
+          const files = (this.meta.files ?? []).filter((f) => f !== result.meta!.path);
+          files.push(result.meta.path as string);
+          this.meta.files = files.slice(-40);
+        }
+        if (main) this.save();
       }
     }
-    this.emit({ t: "error", message: `Stopped after ${MAX_STEPS} steps. Send a message to keep going.`, at: Date.now() });
+    if (main) this.emit({ t: "error", message: `Stopped after ${run.maxSteps} steps. Send a message to keep going.`, at: Date.now() });
+    return last;
   }
 
-  /** Keep only the newest few images in the history: each one costs a lot of context. */
-  private pruneImages(keep = 3) {
-    let seen = 0;
+  /** The context this run's next call would take, in real tokens as far as we can tell. */
+  private size(run: Run): number {
+    return Math.round(estimate(run.history, fixedChars(run.tools)) * this.ratio);
+  }
+
+  /** After each call: how far off the estimate was, so the next decision uses real numbers. */
+  private learn(run: Run, promptTokens: number | undefined) {
+    if (!promptTokens || promptTokens < 2000) return;
+    const guess = estimate(run.history, fixedChars(run.tools));
+    if (guess > 0) this.ratio = Math.min(1.6, Math.max(0.6, promptTokens / guess));
+  }
+
+  /** Before each call: clear old results past CLEAR_AT; summarize past COMPACT_AT (a helper writes its report). */
+  private async fitContext(run: Run, signal: AbortSignal) {
+    let before = this.size(run);
+    const lastClear = run.parent ? run.lastClear ?? 0 : this.lastClear;
+    if (before > CONTEXT * CLEAR_AT && before - lastClear > CONTEXT * CLEAR_GAP) {
+      const r = clearOld(run.history, (label, text) => this.spill.save(label, text), KEEP_RESULTS);
+      const after = this.size(run);
+      if (run.parent) run.lastClear = after;
+      else this.lastClear = after;
+      if (r.freedChars > 0) {
+        run.ctx.reads.clear();
+        if (!run.parent) {
+          this.emit({ t: "context", action: "cleared", before, after, limit: CONTEXT, at: Date.now() });
+          this.save();
+        }
+        before = after;
+      }
+    }
+    if (before <= CONTEXT * COMPACT_AT) return;
+    if (run.parent) {
+      run.history.push({
+        role: "user",
+        content: "[Redstone Code, not from your caller] Your context is full. Stop working and write your report now with what you found so far, and what's left undone.",
+      });
+      run.wrapUp = true;
+      return;
+    }
+    await this.compact(run, signal, before);
+  }
+
+  /** Near the context limit: replace the history with a summary written by the model. The full transcript goes
+   *  to disk first, and the newest steps of the current request are kept word for word. */
+  private async compact(run: Run, signal: AbortSignal, before: number) {
+    const d = dir(this.meta.id);
+    const n = existsSync(d) ? readdirSync(d).filter((f) => f.startsWith("transcript-")).length + 1 : 1;
+    const file = path.join(d, `transcript-${n}.md`);
+    writeFileSync(file, transcript(this.history), "utf8");
+    // Same tools as every step, so the model reads this request from its cache instead of from scratch.
+    let reply = await this.chat([...this.history, { role: "user", content: COMPACT_PROMPT }], signal, TOOL_DEFS, true);
+    if (!reply.text.trim()) reply = await this.chat([...this.history, { role: "user", content: `${COMPACT_PROMPT} Answer with text only.` }], signal, null, true);
+    const summary = reply.text.trim() || "(No summary came back; the transcript has everything.)";
+    // John's last message (not an image or a note from the agent host), which carries the working folder.
+    let at = -1;
     for (let i = this.history.length - 1; i >= 0; i--) {
-      const m = this.history[i];
-      if (!m.images?.length) continue;
-      if (++seen > keep) {
-        delete m.images;
-        m.content = `${m.content} (no longer attached)`;
+      if (this.history[i].role === "user" && this.history[i].content.startsWith("[Working folder:")) {
+        at = i;
+        break;
       }
     }
+    const latest = at >= 0 ? this.history[at].content : "";
+    const tail = at >= 0 ? recentSteps(this.history.slice(at + 1), Math.floor(CONTEXT * 0.2)) : [];
+    const files = this.meta.files?.length ? `\nFiles changed in this session so far: ${this.meta.files.join(", ")}` : "";
+    const todos = this.meta.todos.length ? `\nTo-do list: ${this.meta.todos.map((t) => `[${t.status}] ${t.content}`).join("; ")}` : "";
+    this.history = [
+      this.history[0],
+      {
+        role: "user",
+        content: `[Redstone Code, not from John] The earlier part of this session was summarized to free context. Every word of it is in ${file}; grep it when you need a detail. Outputs left out of your context are in ${this.spill.dir}.\n\n[Summary]\n${summary}${files}${todos}\n\n[John's latest request]\n${latest}`,
+      },
+      ...tail,
+    ];
+    run.history = this.history;
+    this.reads.clear();
+    this.lastClear = 0;
+    this.meta.promptTokens = this.size(run);
+    this.emit({ t: "compacted", summary, at: Date.now() });
+    this.emit({ t: "context", action: "compacted", before, after: this.meta.promptTokens, limit: CONTEXT, at: Date.now() });
+    this.save();
   }
 
-  /** One model call, streamed. Thinking and text deltas go to the apps as they arrive. */
-  private async chat(messages: Msg[], signal: AbortSignal, withTools: boolean) {
+  /** The task tool: a helper with an empty context does the job and reports back; only the report stays. */
+  private async task(args: Record<string, unknown>, id: string, signal: AbortSignal): Promise<ToolResult> {
+    const prompt = typeof args.prompt === "string" ? args.prompt.trim() : "";
+    if (!prompt) return { ok: false, output: "prompt is required: the helper can't see this conversation." };
+    const run: Run = {
+      history: [
+        { role: "system", content: taskPrompt({ cwd: this.meta.cwd, model: this.meta.model }) },
+        { role: "user", content: `[Working folder: ${this.meta.cwd}]\n${prompt}` },
+      ],
+      tools: TASK_TOOL_DEFS,
+      maxSteps: MAX_TASK_STEPS,
+      ctx: this.helperContext(signal),
+      parent: id,
+    };
+    const started = Date.now();
+    let report = "";
+    let failed = "";
+    try {
+      report = await this.loop(run, signal);
+    } catch (e) {
+      if (signal.aborted) throw e;
+      failed = (e as Error).message;
+    }
+    try {
+      mkdirSync(path.join(dir(this.meta.id), "tasks"), { recursive: true });
+      writeFileSync(path.join(dir(this.meta.id), "tasks", `${id}.json`), JSON.stringify(run.history));
+    } catch {
+      /* best effort */
+    }
+    const steps = run.history.filter((m) => m.role === "assistant").length;
+    const seconds = Math.round((Date.now() - started) / 1000);
+    if (failed) return { ok: false, output: `The helper stopped after ${steps} steps: ${failed}${report ? `\nWhat it had so far:\n${report}` : ""}`, meta: { steps, seconds } };
+    const body = fit(report || "(The helper finished without a report.)", BUDGET.taskReport, (l, t) => this.spill.save(l, t), "task-report", 0.8);
+    return { ok: !!report, output: `Helper's report (${steps} steps, ${seconds} s):\n${body}`, meta: { steps, seconds } };
+  }
+
+  /** One model call, streamed. For the session's own steps, thinking and text go to the apps as they arrive. */
+  private async chat(messages: Msg[], signal: AbortSignal, tools: unknown[] | null, quiet: boolean) {
     const body: Record<string, unknown> = {
       model: this.meta.model,
-      messages,
+      messages: wire(messages),
       stream: true,
       keep_alive: KEEP_ALIVE,
       options: { num_predict: 16_384 },
     };
-    if (withTools) body.tools = TOOL_DEFS;
+    if (tools) body.tools = tools;
     if (this.meta.think !== undefined) body.think = this.meta.think;
     // A small model can spiral: minutes of reasoning and no action. Past the limit, cut it off (the loop then
     // tells it to act).
@@ -341,7 +541,7 @@ export class Session {
     };
     kick();
     try {
-      return await this.stream(body, signal, cut, kick, () => stalled, () => overthought, () => {
+      return await this.stream(body, signal, cut, kick, quiet, () => stalled, () => overthought, () => {
         overthought = true;
         cut.abort();
       });
@@ -360,6 +560,7 @@ export class Session {
     signal: AbortSignal,
     cut: AbortController,
     kick: () => void,
+    quiet: boolean,
     stalled: () => boolean,
     overthought: () => boolean,
     cutThinking: () => void
@@ -413,13 +614,17 @@ export class Session {
         const m = c.message;
         if (m?.thinking) {
           thinking += m.thinking;
-          this.partial.thinking += m.thinking;
-          this.emit({ t: "delta", kind: "thinking", d: m.thinking, at: Date.now() });
+          if (!quiet) {
+            this.partial.thinking += m.thinking;
+            this.emit({ t: "delta", kind: "thinking", d: m.thinking, at: Date.now() });
+          }
         }
         if (m?.content) {
           text += m.content;
-          this.partial.text += m.content;
-          this.emit({ t: "delta", kind: "text", d: m.content, at: Date.now() });
+          if (!quiet) {
+            this.partial.text += m.content;
+            this.emit({ t: "delta", kind: "text", d: m.content, at: Date.now() });
+          }
         }
         if (m?.tool_calls?.length) calls.push(...m.tool_calls);
         if (c.done) {
@@ -431,22 +636,18 @@ export class Session {
     }
     return { text: text.trim(), thinking: thinking.trim(), calls, promptTokens, tokens, tps, overthought: overthought() };
   }
+}
 
-  /** Near the context limit: replace the history with a summary written by the model. */
-  private async compact(signal: AbortSignal) {
-    const reply = await this.chat([...this.history, { role: "user", content: COMPACT_PROMPT }], signal, false);
-    const summary = reply.text || "(no summary)";
-    // John's last real message (not an image attached for a tool), which carries the working folder.
-    const lastUser = [...this.history].reverse().find((m) => m.role === "user" && !m.images && !m.content.startsWith("[Image from"));
-    this.history = [
-      this.history[0],
-      { role: "user", content: `[Earlier in this session, summarized]\n${summary}\n\n[John's latest request]\n${lastUser?.content ?? ""}` },
-      { role: "assistant", content: "Picking up from the summary." },
-      { role: "user", content: "Continue." },
-    ];
-    this.meta.promptTokens = 0;
-    this.emit({ t: "compacted", summary, at: Date.now() });
-    this.save();
+/** Keep only the newest few images in a history: each one costs a lot of context. */
+function pruneImages(history: Msg[], keep: number) {
+  let seen = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i];
+    if (!m.images?.length) continue;
+    if (++seen > keep) {
+      delete m.images;
+      m.content = `${m.content} (no longer attached)`;
+    }
   }
 }
 

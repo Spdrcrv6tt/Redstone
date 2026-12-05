@@ -3,9 +3,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
-import { BASH, MAX_TOOL_OUTPUT, RG } from "./config.ts";
+import { BASH, BUDGET, MAX_TOOL_OUTPUT, RG } from "./config.ts";
+import { fit, htmlToText, outline, type SpillFn } from "./context.ts";
 import { computerAction, IMAGE_EXT, imageFile, screenshot, type ScreenMap } from "./desktop.ts";
-import { blockedCommand, blockedPath } from "./guard.ts";
+import { blockedCommand, blockedContent, blockedPath, blockedUrl } from "./guard.ts";
 
 export interface ToolContext {
   cwd: string;
@@ -16,6 +17,10 @@ export interface ToolContext {
   todo(items: Todo[]): void;
   /** The last screenshot's geometry, so computer clicks can use its pixel coordinates. */
   screen?: ScreenMap | null;
+  /** Saves text the model doesn't get in full; returns the file's path. */
+  spill: SpillFn;
+  /** Reads whose result is still in the model's context: file|offset|limit -> the file's modified time. */
+  reads: Map<string, number>;
 }
 
 export interface Todo {
@@ -168,7 +173,7 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
       if (timedOut) tail = `\n[timed out after ${timeout / 1000}s and was stopped]`;
       else if (ctx.signal.aborted) tail = "\n[stopped]";
       else if (code) tail = `\n[exit code ${code}]`;
-      done({ ok: !timedOut && !ctx.signal.aborted && !code, output: clip(out || "(no output)") + tail, meta: { exitCode: code, seconds: Number(secs), cwd: ctx.cwd } });
+      done({ ok: !timedOut && !ctx.signal.aborted && !code, output: fit(out || "(no output)", BUDGET.shell, ctx.spill, "bash") + tail, meta: { exitCode: code, seconds: Number(secs), cwd: ctx.cwd } });
     }
   });
 }
@@ -240,7 +245,7 @@ if ($global:__failed) { exit 1 }`;
       if (timedOut) tail = `\n[timed out after ${timeout / 1000}s and was stopped]`;
       else if (ctx.signal.aborted) tail = "\n[stopped]";
       else if (code) tail = `\n[exit code ${code}]`;
-      done({ ok: !timedOut && !ctx.signal.aborted && !code, output: clip(out || "(no output)") + tail, meta: { exitCode: code, seconds: Math.round((Date.now() - started) / 100) / 10, cwd: ctx.cwd } });
+      done({ ok: !timedOut && !ctx.signal.aborted && !code, output: fit(out || "(no output)", BUDGET.shell, ctx.spill, "powershell") + tail, meta: { exitCode: code, seconds: Math.round((Date.now() - started) / 100) / 10, cwd: ctx.cwd } });
     });
   });
 }
@@ -264,17 +269,53 @@ async function read(args: Record<string, unknown>, ctx: ToolContext): Promise<To
     const scaled = img.scale < 1 ? `, shown at ${img.width}x${img.height}, scaled to ${Math.round(img.scale * 100)}%` : `, ${img.width}x${img.height}`;
     return { ok: true, output: `Image ${p}${scaled}. It's attached below; look at it.`, images: [img.base64], meta: { path: p, image: true } };
   }
-  if (stat.size > 20_000_000) return { ok: false, output: `${p} is ${(stat.size / 1e6).toFixed(0)} MB; read part of it with bash (head, tail, sed -n).` };
+  if (stat.size > 200_000_000) return { ok: false, output: `${p} is ${(stat.size / 1e6).toFixed(0)} MB; look at parts of it with bash (head, tail, grep).` };
+  const ranged = args.offset !== undefined || args.limit !== undefined;
+  const offset = Math.max(1, Math.floor(num(args.offset, 1)));
+  const limit = Math.max(1, Math.floor(num(args.limit, 2000)));
+  // The same lines, unchanged, already in front of the model: say so instead of spending the context twice.
+  const key = `${fileKey(p)}|${ranged ? `${offset}|${limit}` : "all"}`;
+  if (ctx.reads.get(key) === stat.mtimeMs) {
+    ctx.seen.set(fileKey(p), stat.mtimeMs);
+    return { ok: true, output: `${p} hasn't changed since you read it earlier in this conversation (same lines); use that read.`, meta: { path: p, unchanged: true } };
+  }
   const buf = await fs.readFile(p);
   if (buf.subarray(0, 8000).includes(0)) return { ok: false, output: `${p} is a binary file.` };
   const lines = buf.toString("utf8").replace(/\r\n/g, "\n").split("\n");
-  const offset = Math.max(1, Math.floor(num(args.offset, 1)));
-  const limit = Math.max(1, Math.floor(num(args.limit, 2000)));
-  const slice = lines.slice(offset - 1, offset - 1 + limit);
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
   ctx.seen.set(fileKey(p), stat.mtimeMs);
-  const body = slice.map((l, i) => `${offset + i}\t${l.length > 2000 ? l.slice(0, 2000) + " [line cut]" : l}`).join("\n");
-  const more = offset - 1 + slice.length < lines.length ? `\n[${lines.length - (offset - 1 + slice.length)} more lines; read on with offset ${offset + slice.length}]` : "";
-  return { ok: true, output: clip(body || "(empty file)") + more, meta: { path: p, lines: lines.length } };
+  ctx.reads.set(key, stat.mtimeMs);
+  const numbered = (from: number, to: number, budget: number) => {
+    const out: string[] = [];
+    let used = 0;
+    let i = from;
+    for (; i < to; i++) {
+      const l = lines[i].length > 1000 ? `${lines[i].slice(0, 1000)} [line cut at 1000 characters]` : lines[i];
+      used += l.length + 8;
+      if (used > budget && out.length) break;
+      out.push(`${i + 1}\t${l}`);
+    }
+    return { text: out.join("\n"), next: i };
+  };
+  const total = lines.length;
+  if (!ranged && buf.length > BUDGET.read) {
+    // A big file read whole: its start and a map of the rest, so the next read can go straight to the part
+    // that matters.
+    const head = numbered(0, total, BUDGET.readPreview);
+    const map = outline(lines, head.next);
+    const note = `[${p} has ${total.toLocaleString("en-US")} lines (${Math.round(buf.length / 1024)} KB); showing lines 1-${head.next}.${
+      map.length ? ` Where things are in the rest:\n${map.join("\n")}\n` : " "
+    }Read a section with offset and limit, or grep for a name.]`;
+    return { ok: true, output: `${head.text}\n${note}`, meta: { path: p, lines: total, partial: true } };
+  }
+  const part = numbered(offset - 1, Math.min(total, offset - 1 + limit), BUDGET.read);
+  const shownTo = part.next;
+  const more =
+    shownTo < total
+      ? `\n[${(total - shownTo).toLocaleString("en-US")} more lines${shownTo < offset - 1 + limit ? " (stopped here to save context)" : ""}; read on with offset ${shownTo + 1}]`
+      : "";
+  if (offset > total && total > 0) return { ok: false, output: `${p} has only ${total} lines.` };
+  return { ok: true, output: (part.text || "(empty file)") + more, meta: { path: p, lines: total } };
 }
 
 /** Overwriting needs a read first; an edit doesn't (its exact-match old_string already proves it knows the
@@ -293,6 +334,8 @@ async function write(args: Record<string, unknown>, ctx: ToolContext): Promise<T
   const blocked = blockedPath(p);
   if (blocked) return { ok: false, output: `Blocked: ${blocked}.` };
   if (typeof args.content !== "string") return { ok: false, output: "content is required." };
+  const banned = blockedContent(args.content);
+  if (banned) return { ok: false, output: `Blocked: ${banned}.` };
   const problem = await mustHaveRead(p, ctx);
   if (problem) return { ok: false, output: problem };
   const existed = existsSync(p);
@@ -326,6 +369,8 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   let oldText = str(args.old_string);
   let newText = str(args.new_string);
   if (!oldText) return { ok: false, output: "old_string is required (use write for new files)." };
+  const banned = blockedContent(newText);
+  if (banned) return { ok: false, output: `Blocked: ${banned}.` };
   if (oldText === newText) return { ok: false, output: "old_string and new_string are the same." };
   const original = await fs.readFile(p, "utf8");
   const crlf = original.includes("\r\n");
@@ -348,66 +393,105 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const snippet = shown.slice(from - 1, to).map((l, i) => `${from + i}\t${l}`).join("\n");
   return {
     ok: true,
-    output: `Edited ${p}${n > 1 ? ` (${n} places)` : ""}. Now around line ${startLine}:\n${clip(snippet, 4000)}`,
+    output: `Edited ${p}${n > 1 ? ` (${n} places)` : ""}. Now around line ${startLine}:\n${clip(snippet, BUDGET.editSnippet)}`,
     meta: { path: p, line: startLine, old: oldText.slice(0, 20_000), new: newText.slice(0, 20_000), count: args.replace_all === true ? n : 1 },
   };
 }
 
 // ---------- search ----------
 
-function rg(args: string[], cwd: string, signal: AbortSignal): Promise<{ code: number | null; out: string }> {
+function rg(args: string[], cwd: string, signal: AbortSignal): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((done) => {
     const child = spawn(RG, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
+    let err = "";
     child.stdout.on("data", (b: Buffer) => {
-      if (out.length < 2_000_000) out += b.toString("utf8");
+      if (out.length < 4_000_000) out += b.toString("utf8");
     });
+    // Kept apart: "Access is denied" for every locked folder under a home directory is noise, not results.
     child.stderr.on("data", (b: Buffer) => {
-      if (out.length < 2_000_000) out += b.toString("utf8");
+      if (err.length < 20_000) err += b.toString("utf8");
     });
     const onAbort = () => killTree(child.pid);
     signal.addEventListener("abort", onAbort, { once: true });
-    child.on("error", (e) => done({ code: 2, out: `Couldn't run ripgrep: ${e.message}` }));
+    child.on("error", (e) => done({ code: 2, out: "", err: `Couldn't run ripgrep: ${e.message}` }));
     child.on("close", (code) => {
       signal.removeEventListener("abort", onAbort);
-      done({ code, out });
+      done({ code, out, err });
     });
   });
 }
 
+/** Where to search, and how its results are named: relative to the folder (shorter), or the file itself. */
+async function searchRoot(ctx: ToolContext, raw: string): Promise<{ cwd: string; target: string; label: string } | string> {
+  const full = raw ? resolve(ctx, raw) : ctx.cwd;
+  const blocked = blockedPath(full);
+  if (blocked) return `Blocked: ${blocked}.`;
+  try {
+    const st = await fs.stat(full);
+    if (st.isDirectory()) return { cwd: full, target: ".", label: full };
+    return { cwd: path.dirname(full), target: path.basename(full), label: full };
+  } catch {
+    return `No such file or folder: ${full}`;
+  }
+}
+
+const relPath = (l: string) => l.replace(/^\.[\\/]/, "");
+
 async function glob(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const pattern = str(args.pattern);
   if (!pattern) return { ok: false, output: "pattern is required." };
-  const dir = args.path ? resolve(ctx, str(args.path)) : ctx.cwd;
+  const root = await searchRoot(ctx, str(args.path));
+  if (typeof root === "string") return { ok: false, output: root };
   // Later globs win in ripgrep, so the exclusions go after the pattern.
-  const r = await rg(["--files", "--hidden", "--glob", pattern, "--glob", "!**/.git/**", "--glob", "!**/node_modules/**", "--sortr", "modified", dir], ctx.cwd, ctx.signal);
-  const files = r.out.split(/\r?\n/).filter(Boolean).filter((f) => !blockedPath(f));
-  if (!files.length) return { ok: true, output: "No files match." };
-  const shown = files.slice(0, 200);
-  return { ok: true, output: shown.join("\n") + (files.length > 200 ? `\n[${files.length - 200} more; narrow the pattern]` : "") };
+  const r = await rg(["--files", "--hidden", "--glob", pattern, "--glob", "!**/.git/**", "--glob", "!**/node_modules/**", "--sortr", "modified", root.target], root.cwd, ctx.signal);
+  const files = r.out
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(relPath)
+    .filter((f) => !blockedPath(path.join(root.cwd, f)));
+  if (!files.length) return { ok: true, output: `No files match ${pattern} in ${root.label}.` };
+  const shown = files.slice(0, BUDGET.globFiles);
+  let more = "";
+  if (files.length > shown.length) {
+    const file = ctx.spill("glob", files.join("\n"));
+    more = `\n[${files.length - shown.length} more (all ${files.length} in ${file}); narrow the pattern]`;
+  }
+  return { ok: true, output: `${files.length} in ${root.label}, newest first:\n${shown.join("\n")}${more}` };
 }
 
 async function grep(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const pattern = str(args.pattern);
   if (!pattern) return { ok: false, output: "pattern is required." };
-  const dir = args.path ? resolve(ctx, str(args.path)) : ctx.cwd;
-  const a = ["--hidden", "--max-columns", "300", "--max-columns-preview"];
+  const root = await searchRoot(ctx, str(args.path));
+  if (typeof root === "string") return { ok: false, output: root };
+  const a = ["--hidden", "--max-columns", "200", "--max-columns-preview"];
   if (args.case_insensitive === true) a.push("-i");
   if (str(args.glob)) a.push("--glob", str(args.glob));
-  a.push("--glob", "!**/.git/**");
+  a.push("--glob", "!**/.git/**", "--glob", "!**/node_modules/**");
   if (args.files_only === true) a.push("-l");
   else {
-    a.push("-n");
+    a.push("-n", "--with-filename");
     const c = Math.min(10, Math.max(0, Math.floor(num(args.context, 0))));
     if (c) a.push("-C", String(c));
   }
-  a.push("-e", pattern, dir);
-  const r = await rg(a, ctx.cwd, ctx.signal);
-  if (r.code === 1) return { ok: true, output: "No matches." };
-  if (r.code !== 0) return { ok: false, output: r.out.trim() || "ripgrep failed." };
-  const lines = r.out.split(/\r?\n/).filter(Boolean).filter((l) => !blockedPath(l.split(/[:-]\d+[:-]/)[0] || l));
-  const shown = lines.slice(0, 400);
-  return { ok: true, output: clip(shown.join("\n")) + (lines.length > 400 ? `\n[${lines.length - 400} more lines; narrow the search]` : "") };
+  a.push("-e", pattern, root.target);
+  const r = await rg(a, root.cwd, ctx.signal);
+  if (r.code === 1) return { ok: true, output: `No matches in ${root.label}.` };
+  if (r.code !== 0 && !r.out) return { ok: false, output: r.err.trim().split(/\r?\n/).slice(0, 5).join("\n") || "ripgrep failed." };
+  const lines = r.out
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(relPath)
+    .filter((l) => !blockedPath(path.join(root.cwd, l.split(/[:-]\d+[:-]/)[0] || l)));
+  const files = new Set(lines.map((l) => l.split(/[:-]\d+[:-]/)[0])).size;
+  const head = args.files_only === true ? `${lines.length} files in ${root.label}:` : `${lines.length} lines in ${files} files, in ${root.label}:`;
+  if (lines.length <= BUDGET.grepLines) return { ok: true, output: `${head}\n${lines.join("\n")}` };
+  const file = ctx.spill("grep", lines.join("\n"));
+  return {
+    ok: true,
+    output: `${head}\n${lines.slice(0, BUDGET.grepLines).join("\n")}\n[${lines.length - BUDGET.grepLines} more lines in ${file}; grep that file or narrow the search (path, glob, or a tighter pattern)]`,
+  };
 }
 
 // ---------- the rest ----------
@@ -429,25 +513,15 @@ async function todo(args: Record<string, unknown>, ctx: ToolContext): Promise<To
 async function webFetch(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const url = str(args.url);
   if (!/^https?:\/\//i.test(url)) return { ok: false, output: "url must start with http:// or https://." };
+  const banned = blockedUrl(url);
+  if (banned) return { ok: false, output: `Blocked: ${banned}.` };
   try {
-    const res = await fetch(url, { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]), headers: { "User-Agent": "Mozilla/5.0 RedstoneCode" } });
+    const res = await fetch(url, { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]), headers: { "User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9" } });
     const type = res.headers.get("content-type") || "";
     let text = await res.text();
-    if (/html/i.test(type)) {
-      text = text
-        .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, "")
-        .replace(/<\/(p|div|h[1-6]|li|tr|br|section|article)>/gi, "\n")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&nbsp;/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/[ \t]+/g, " ")
-        .replace(/\n\s*\n+/g, "\n\n");
-    }
-    return { ok: res.ok, output: `${res.status} ${url}\n\n${clip(text.trim())}` };
+    if (/html/i.test(type) || /^\s*<(!doctype|html)/i.test(text)) text = htmlToText(text);
+    // A page's start carries most of what matters; the whole text goes to a file the model can read on in.
+    return { ok: res.ok, output: `${res.status} ${url}\n\n${fit(text.trim() || "(empty page)", BUDGET.fetch, ctx.spill, "web", 0.85)}` };
   } catch (e) {
     return { ok: false, output: `Couldn't fetch ${url}: ${(e as Error).message}` };
   }
@@ -557,7 +631,8 @@ async function webSearch(args: Record<string, unknown>, ctx: ToolContext): Promi
         .filter((h) => /^https?:\/\//.test(h.url) && !/duckduckgo\.com\/y\.js|ad_domain=|bing\.com\/aclick/.test(h.url))
         .slice(0, 8);
       if (hits.length) {
-        const list = hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`).join("\n\n");
+        const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+        const list = hits.map((h, i) => `${i + 1}. ${cut(h.title, 100)}\n   ${h.url}\n   ${cut(h.snippet, 220)}`).join("\n");
         return { ok: true, output: `Results for "${query}" (${engine.name}):\n\n${list}\n\nUse web_fetch to read a page.`, meta: { engine: engine.name } };
       }
       tried.push(`${engine.name} ${res.status}`);
@@ -611,7 +686,7 @@ export const TOOL_DEFS = [
   ),
   fn(
     "read",
-    "Read a text file. Output has line numbers (number, tab, line). Reads up to 2000 lines; use offset and limit for more.",
+    "Read a text file; output has line numbers (number, tab, line). A big file read whole shows its start and an outline of the rest: then read the part you need with offset and limit. Prefer grep to find things first.",
     {
       path: { type: "string", description: "File path, absolute or relative to the working directory." },
       offset: { type: "number", description: "First line to read (1-based)." },
@@ -641,7 +716,7 @@ export const TOOL_DEFS = [
   ),
   fn(
     "glob",
-    "Find files by name pattern (for example **/*.ts or src/**/route.ts), newest first. Skips .git and ignored files.",
+    "Find files by name pattern (for example **/*.ts or src/**/route.ts), newest first, as paths relative to the folder searched. Skips .git, node_modules and ignored files.",
     {
       pattern: { type: "string", description: "Glob pattern." },
       path: { type: "string", description: "Folder to search (default: the working directory)." },
@@ -650,7 +725,7 @@ export const TOOL_DEFS = [
   ),
   fn(
     "grep",
-    "Search file contents with a regular expression (ripgrep). Returns path:line:text, or just paths with files_only.",
+    "Search file contents with a regular expression (ripgrep). Returns path:line:text relative to the folder searched (up to 80 lines; the rest go to a file), or just paths with files_only.",
     {
       pattern: { type: "string", description: "Regular expression." },
       path: { type: "string", description: "File or folder to search (default: the working directory)." },
@@ -680,8 +755,17 @@ export const TOOL_DEFS = [
     },
     ["todos"]
   ),
+  fn(
+    "task",
+    "Hand a self-contained job to a helper that starts with an empty context and has the same tools: exploring a codebase, reading many files, web research, checking something across a project. It returns a short report, so your own context stays small. It can't see this conversation: put everything it needs in prompt (paths, what to find, what to report). One task at a time.",
+    {
+      description: { type: "string", description: "A few words on what the helper does, shown to John." },
+      prompt: { type: "string", description: "The full instructions for the helper, including what its report must contain." },
+    },
+    ["description", "prompt"]
+  ),
   fn("web_search", "Search the web. Returns titles, links and snippets; read a result with web_fetch.", { query: { type: "string", description: "What to search for." } }, ["query"]),
-  fn("web_fetch", "Fetch a web page or URL and return its text.", { url: { type: "string", description: "http(s) URL." } }, ["url"]),
+  fn("web_fetch", "Fetch a web page or URL and return its main text (the start; the whole text is saved to a file you can read on in).", { url: { type: "string", description: "http(s) URL." } }, ["url"]),
   fn("screenshot", "Take a screenshot of John's whole desktop and look at it. Needed before using the computer tool.", {}, []),
   fn(
     "computer",
@@ -697,3 +781,6 @@ export const TOOL_DEFS = [
     ["action"]
   ),
 ];
+
+/** A helper's tools (the task tool): everything but handing off again and John's to-do list. */
+export const TASK_TOOL_DEFS = TOOL_DEFS.filter((t) => t.function.name !== "task" && t.function.name !== "todo_write");
