@@ -87,8 +87,11 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   return new Promise<ToolResult>((done) => {
     const child = spawn(BASH, ["--noprofile", "--norc", "-c", script], {
       cwd: ctx.cwd,
-      env: { ...process.env, CI: "1", TERM: "dumb", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0" },
+      // No MSYS path conversion: it turns Windows options like `taskkill /PID` into paths.
+      env: { ...process.env, CI: "1", TERM: "dumb", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0", MSYS_NO_PATHCONV: "1", MSYS2_ARG_CONV_EXCL: "*" },
       windowsHide: true,
+      // No keyboard: anything that waits for input (a y/n prompt, a bare `cmd`) gets end-of-input instead of hanging.
+      stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
     let msysPid = "";
@@ -183,6 +186,7 @@ if ($global:__failed) { exit 1 }`;
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
       cwd: ctx.cwd,
       windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
     const add = (b: Buffer) => {
@@ -259,10 +263,12 @@ async function read(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   return { ok: true, output: clip(body || "(empty file)") + more, meta: { path: p, lines: lines.length } };
 }
 
-async function mustHaveRead(p: string, ctx: ToolContext): Promise<string | null> {
+/** Overwriting needs a read first; an edit doesn't (its exact-match old_string already proves it knows the
+ *  text), but either one is refused if the file changed since it was last read. */
+async function mustHaveRead(p: string, ctx: ToolContext, forEdit = false): Promise<string | null> {
   if (!existsSync(p)) return null;
   const seen = ctx.seen.get(fileKey(p));
-  if (seen === undefined) return `Read ${p} before changing it.`;
+  if (seen === undefined) return forEdit ? null : `Read ${p} before overwriting it (or use edit for a change).`;
   const now = (await fs.stat(p)).mtimeMs;
   if (Math.abs(now - seen) > 1) return `${p} changed since you read it. Read it again before changing it.`;
   return null;
@@ -301,7 +307,7 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const blocked = blockedPath(p);
   if (blocked) return { ok: false, output: `Blocked: ${blocked}.` };
   if (!existsSync(p)) return { ok: false, output: `No such file: ${p}. Use write to create it.` };
-  const problem = await mustHaveRead(p, ctx);
+  const problem = await mustHaveRead(p, ctx, true);
   if (problem) return { ok: false, output: problem };
   let oldText = str(args.old_string);
   let newText = str(args.new_string);
@@ -337,7 +343,7 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
 
 function rg(args: string[], cwd: string, signal: AbortSignal): Promise<{ code: number | null; out: string }> {
   return new Promise((done) => {
-    const child = spawn(RG, args, { cwd, windowsHide: true });
+    const child = spawn(RG, args, { cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (b: Buffer) => {
       if (out.length < 2_000_000) out += b.toString("utf8");
@@ -462,31 +468,91 @@ const decodeHtml = (s: string) =>
     .replace(/&nbsp;/g, " ")
     .trim();
 
+interface Hit {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+
+function ddgUrl(raw: string): string {
+  let url = raw.replace(/&amp;/g, "&");
+  const u = url.match(/[?&]uddg=([^&]+)/);
+  if (u) url = decodeURIComponent(u[1]);
+  return url.startsWith("//") ? `https:${url}` : url;
+}
+
+/** Bing links go through bing.com/ck/a?...&u=a1<base64url of the real address>. */
+function bingUrl(raw: string): string {
+  const u = raw.match(/[?&]u=a1([A-Za-z0-9_-]+)/);
+  if (!/bing\.com\/ck\/a/.test(raw) || !u) return raw;
+  try {
+    return Buffer.from(u[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+  } catch {
+    return raw;
+  }
+}
+
+/** Search engines tried in order; each returns [] when it's rate-limited or its page changed. */
+export const ENGINES: { name: string; url: (q: string) => string; parse: (html: string) => Hit[] }[] = [
+  {
+    name: "DuckDuckGo",
+    url: (q) => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+    parse: (html) =>
+      [...html.matchAll(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|td|div)>/g)].map((m) => ({
+        url: ddgUrl(m[1]),
+        title: decodeHtml(m[2]),
+        snippet: decodeHtml(m[3]),
+      })),
+  },
+  {
+    name: "DuckDuckGo Lite",
+    url: (q) => `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`,
+    parse: (html) =>
+      [...html.matchAll(/<a[^>]+href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>[\s\S]*?class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/g)].map((m) => ({
+        url: ddgUrl(m[1]),
+        title: decodeHtml(m[2]),
+        snippet: decodeHtml(m[3]),
+      })),
+  },
+  {
+    name: "Bing",
+    url: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=en`,
+    parse: (html) =>
+      [...html.matchAll(/<li class="b_algo"[\s\S]*?<h2[^>]*><a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a><\/h2>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/g)].map((m) => ({
+        url: bingUrl(m[1].replace(/&amp;/g, "&")),
+        title: decodeHtml(m[2]),
+        snippet: decodeHtml(m[3]),
+      })),
+  },
+];
+
 async function webSearch(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const query = str(args.query).trim();
   if (!query) return { ok: false, output: "query is required." };
-  try {
-    const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
-      signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]),
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36" },
-    });
-    const html = await res.text();
-    const results: string[] = [];
-    const re = /class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|td|div)>/g;
-    for (const m of html.matchAll(re)) {
-      let url = m[1].replace(/&amp;/g, "&");
-      const u = url.match(/[?&]uddg=([^&]+)/);
-      if (u) url = decodeURIComponent(u[1]);
-      if (url.startsWith("//")) url = `https:${url}`;
-      if (/duckduckgo\.com\/y\.js|ad_domain=/.test(url)) continue; // ads
-      results.push(`${results.length + 1}. ${decodeHtml(m[2])}\n   ${url}\n   ${decodeHtml(m[3])}`);
-      if (results.length >= 8) break;
+  const tried: string[] = [];
+  for (const engine of ENGINES) {
+    try {
+      const res = await fetch(engine.url(query), {
+        signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]),
+        headers: { "User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9" },
+      });
+      const hits = engine
+        .parse(await res.text())
+        .filter((h) => /^https?:\/\//.test(h.url) && !/duckduckgo\.com\/y\.js|ad_domain=|bing\.com\/aclick/.test(h.url))
+        .slice(0, 8);
+      if (hits.length) {
+        const list = hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`).join("\n\n");
+        return { ok: true, output: `Results for "${query}" (${engine.name}):\n\n${list}\n\nUse web_fetch to read a page.`, meta: { engine: engine.name } };
+      }
+      tried.push(`${engine.name} ${res.status}`);
+    } catch (e) {
+      if (ctx.signal.aborted) return { ok: false, output: "Search stopped." };
+      tried.push(`${engine.name}: ${(e as Error).message}`);
     }
-    if (!results.length) return { ok: false, output: `No results (the search page answered ${res.status}). Try other words, or web_fetch a site directly.` };
-    return { ok: true, output: `Results for "${query}":\n\n${results.join("\n\n")}\n\nUse web_fetch to read a page.` };
-  } catch (e) {
-    return { ok: false, output: `Search failed: ${(e as Error).message}` };
   }
+  return { ok: false, output: `No results (${tried.join("; ")}). Try other words, or web_fetch a site directly.` };
 }
 
 export const IMPLS: Record<string, Impl> = {

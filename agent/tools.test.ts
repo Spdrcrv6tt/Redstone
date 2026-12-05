@@ -38,18 +38,35 @@ test("write, read, edit round trip", async () => {
   assert.equal(readFileSync(path.join(dir, "a.txt"), "utf8"), "one\nTWO\nthree\n");
 });
 
-test("edit needs a read first, and a fresh one after outside changes", async () => {
+test("overwrite needs a read first; edit doesn't; both refuse a file changed since it was read", async () => {
   writeFileSync(path.join(dir, "b.txt"), "alpha beta\n");
   const c = ctx();
+  const w = await IMPLS.write({ path: "b.txt", content: "clobber\n" }, c);
+  assert.equal(w.ok, false);
+  assert.match(w.output, /Read .* before overwriting/);
   const e1 = await IMPLS.edit({ path: "b.txt", old_string: "alpha", new_string: "ALPHA" }, c);
-  assert.equal(e1.ok, false);
-  assert.match(e1.output, /Read .* before/);
+  assert.equal(e1.ok, true, e1.output);
   await IMPLS.read({ path: "b.txt" }, c);
   await new Promise((r) => setTimeout(r, 20));
-  writeFileSync(path.join(dir, "b.txt"), "alpha beta gamma\n");
-  const e2 = await IMPLS.edit({ path: "b.txt", old_string: "alpha", new_string: "ALPHA" }, c);
+  writeFileSync(path.join(dir, "b.txt"), "ALPHA beta gamma\n");
+  const e2 = await IMPLS.edit({ path: "b.txt", old_string: "beta", new_string: "BETA" }, c);
   assert.equal(e2.ok, false);
   assert.match(e2.output, /changed since you read it/);
+});
+
+test("bash: Windows-style options aren't turned into paths", async () => {
+  const r = await IMPLS.bash({ command: 'cmd /c "echo /PID /FI ok"' }, ctx());
+  assert.match(r.output, /\/PID \/FI ok/);
+  assert.doesNotMatch(r.output, /Program Files\/Git/);
+});
+
+test("bash: a program waiting for keyboard input gets end-of-input instead of hanging", async () => {
+  const t0 = Date.now();
+  const r = await IMPLS.bash({ command: "cmd", timeout_seconds: 30 }, ctx());
+  assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0} ms`);
+  assert.doesNotMatch(r.output, /timed out/);
+  const py = await IMPLS.bash({ command: "python -c \"input('continue? ')\"; echo after", timeout_seconds: 30 }, ctx());
+  assert.match(py.output, /after/);
 });
 
 test("read by one spelling, edit by another (short name, case)", async () => {
