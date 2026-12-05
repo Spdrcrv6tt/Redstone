@@ -21,6 +21,7 @@ def speakable(text: str) -> str:
     t = re.sub(r"(\*\*|__|\*|_|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", t)  # emphasis
     t = t.replace("|", ", ")
     t = re.sub(r"\s*[—–]\s*", ", ", t)
+    t = re.sub(r"\bQwen", "Kwen", t)  # a name the voice says wrong
     t = re.sub(r"[ \t]+", " ", t)
     t = re.sub(r"\s*\n+\s*", " ", t)
     return t.strip(" ,")

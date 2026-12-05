@@ -181,7 +181,9 @@ class Session:
             self.settings = {**settings, "spoken": True}
             self.settings.setdefault("think", False)
             v = msg.get("voice")
-            self.voice = v if isinstance(v, str) and v in self.eng.tts.VOICES else "alba"
+            # The server's voice wins unless the phone asks for one this engine has (the app's picker still
+            # lists the old Pocket voices).
+            self.voice = v if isinstance(v, str) and v in self.eng.tts.VOICES else self.eng.tts.VOICES[0]
             log(f"hello conversation={self.conversation} model={self.settings.get('model')} voice={self.voice}")
             self.spawn(self.warm())
             await self.send({"t": "ready"})

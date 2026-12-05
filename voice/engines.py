@@ -133,18 +133,57 @@ class Tts:
             yield chunk.detach().cpu().numpy().reshape(-1).astype(np.float32)
 
 
+class KokoroTts:
+    """Kokoro 82M (kokoro-onnx, espeak-ng phonemes, so any word is pronounced). Not a streaming model: a
+    sentence is synthesized whole (~0.3 s on this CPU) and sent in short slices."""
+
+    VOICES = (
+        "bm_fable", "bm_george", "bm_lewis", "bm_daniel", "bf_emma", "bf_isabella", "bf_alice", "bf_lily",
+        "af_heart", "af_bella", "af_nicole", "af_sarah", "af_nova", "am_michael", "am_fenrir", "am_puck", "am_adam", "am_echo", "am_eric", "am_liam", "am_onyx",
+    )
+
+    def __init__(self, threads: int = 6) -> None:
+        import onnxruntime as ort
+        from kokoro_onnx import Kokoro
+
+        d = MODELS / "kokoro-onnx"
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = threads
+        so.inter_op_num_threads = 1
+        session = ort.InferenceSession(str(d / "kokoro-v1.0.onnx"), sess_options=so, providers=["CPUExecutionProvider"])
+        self.model = Kokoro.from_session(session, str(d / "voices-v1.0.bin"))
+        self.sample_rate = 24_000
+        self._lock = threading.Lock()
+
+    def voice(self, name: str):
+        return name if name in self.VOICES else "bm_fable"
+
+    def stream(self, text: str, voice: str, stop: threading.Event, speed: float = 1.1) -> Iterator[np.ndarray]:
+        v = self.voice(voice)
+        lang = "en-gb" if v.startswith("b") else "en-us"
+        with self._lock:
+            audio, sr = self.model.create(text, voice=v, speed=speed, lang=lang)
+        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        step = sr // 4
+        for i in range(0, len(audio), step):
+            if stop.is_set():
+                return
+            yield audio[i : i + step]
+
+
 class Engines:
     def __init__(self) -> None:
         t = time.time()
         self.asr = Asr()
         self.turn = SmartTurn()
-        self.tts = Tts()
-        self.tts.voice("alba")
+        # Kokoro by default (John picked Fable, Dec 5 2026); REDSTONE_VOICE_ENGINE=pocket for Pocket TTS.
+        self.tts = Tts() if os.environ.get("REDSTONE_VOICE_ENGINE") == "pocket" else KokoroTts()
+        default_voice = self.tts.VOICES[0]
         # Warm the graphs so the first real call isn't slow.
         silence = np.zeros(SR, dtype=np.float32)
         self.asr(silence)
         self.turn(silence)
-        for _ in self.tts.stream("Ready.", "alba", threading.Event()):
+        for _ in self.tts.stream("Ready to talk.", default_voice, threading.Event()):
             pass
         Vad()
         log(f"engines ready in {time.time() - t:.1f}s")
