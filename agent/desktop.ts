@@ -91,7 +91,25 @@ export interface ScreenMap {
   height: number;
 }
 
+/** Failed captures in a row. After two, more tries are refused for a while: a weak model will otherwise keep
+ *  retrying and inventing its own ways to wake the screen (Dec 5, 2026: 12 tries in 2.5 minutes). */
+const misses = { count: 0, at: 0 };
+const MISS_WINDOW_MS = 120_000;
+
 export async function screenshot(signal?: AbortSignal): Promise<{ image: ModelImage; map: ScreenMap } | string> {
+  if (misses.count >= 2 && Date.now() - misses.at < MISS_WINDOW_MS)
+    return `The screen is still unavailable (${misses.count} failed captures in the last few minutes). Stop trying: don't retry, and don't try to wake or unlock it any other way. Finish what you can without the screen and tell John the screen is off or locked.`;
+  const r0 = await capture(signal);
+  if (typeof r0 === "string") {
+    misses.count++;
+    misses.at = Date.now();
+  } else {
+    misses.count = 0;
+  }
+  return r0;
+}
+
+async function capture(signal?: AbortSignal): Promise<{ image: ModelImage; map: ScreenMap } | string> {
   const tmp = path.join(os.tmpdir(), `rc-shot-${process.pid}-${Date.now()}.jpg`);
   const script = `${USER32}${SHRINK}
 $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -115,7 +133,8 @@ Save-ForModel $bmp ${JSON.stringify(tmp)}`;
   const r = await ps(script, signal);
   if (r.out.includes("LOCKED"))
     return "The PC is locked, so the screen can't be seen or used until John unlocks it. Don't retry or try to unlock it; finish what you can without the screen and tell John.";
-  if (r.out.includes("NOWAKE")) return "The screen couldn't be captured (the display didn't wake). Try once more in a few seconds; if it fails again, tell John.";
+  if (r.out.includes("NOWAKE"))
+    return "The screen couldn't be captured: the display is off or asleep and didn't wake (the monitors may be switched off). You may try once more in a few seconds; if that fails, don't try to wake it any other way. Tell John the screen is unavailable.";
   const lines = r.out.trim().split(/\r?\n/);
   const geo = lines.find((l) => /^-?\d+ -?\d+ \d+ \d+ -?\d+ -?\d+$/.test(l.trim()));
   const fit = lines[lines.length - 1].match(/^(\d+) (\d+) ([\d.]+)$/);

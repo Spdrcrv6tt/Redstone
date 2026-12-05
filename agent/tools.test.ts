@@ -253,6 +253,10 @@ test("ComfyUI and Ollama model loading are blocked; Redstone's own comfy.ts and 
   assert.ok(blockedPath("D:\\Downloads\\ComfyUI_windows_portable\\ComfyUI\\main.py"));
   assert.ok(blockedPath("C:\\Users\\John McAllister\\.claude\\projects\\C--Users-John-McAllister\\memory\\reference_comfyui.md"));
   assert.equal(blockedPath("D:\\OLLAMA_HOST\\Redstone-v2\\src\\server\\comfy.ts"), null);
+  assert.ok(blockedCommand('Add-Type @"\npublic class W { [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte s, uint f, UIntPtr e); }\n"@\n[W]::keybd_event(0x7E, 0, 0, [UIntPtr]::Zero)'), "scripted key presses");
+  assert.ok(blockedCommand("[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')"), "SendKeys");
+  assert.ok(blockedCommand("[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(10, 10)"), "moving the cursor");
+  assert.equal(blockedCommand("Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object ProcessName"), null);
   assert.ok(blockedUrl("http://localhost:8188/view?filename=a.png"));
   assert.equal(blockedUrl("https://example.com/page"), null);
   assert.ok(blockedContent("import requests\nrequests.post('http://127.0.0.1:8188/prompt', json=wf)\n"));

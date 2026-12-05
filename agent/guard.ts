@@ -36,6 +36,13 @@ const GPU_RULES: Rule[] = [
   },
 ];
 
+/** Mouse and keyboard input goes through the computer tool, which works from a fresh screenshot. Input sent from a
+ *  script would land on whatever happens to be on John's screen (or wake it while he's away). */
+const INPUT_RULE: Rule = {
+  test: /\b(?:keybd_event|mouse_event|SendInput|SetCursorPos|BlockInput|LockWorkStation|SendKeys|SendWait)\b|Cursor\]::Position\s*=/i,
+  why: "mouse and keyboard input from scripts is blocked; use the computer tool, which works from a screenshot, or tell John if the screen is unavailable",
+};
+
 /** What a file may not contain: a script that drives ComfyUI (its address). Prose that names it is fine. */
 const CONTENT_RULES: Rule[] = [{ test: /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)["']?\s*[:,]\s*["']?8188\b/i, why: NO_COMFY }];
 
@@ -51,6 +58,7 @@ export function blockedPath(p: string): string | null {
 export function blockedCommand(cmd: string): string | null {
   for (const r of RULES) if (r.test.test(cmd)) return r.why;
   for (const r of GPU_RULES) if (r.test.test(cmd)) return r.why;
+  if (INPUT_RULE.test.test(cmd)) return INPUT_RULE.why;
   if (/\bgit\s+add\s+(-A|--all)\b/.test(cmd) && /truelocal/i.test(cmd)) return "never `git add -A` in truelocal";
   return null;
 }
