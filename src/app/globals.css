@@ -224,6 +224,7 @@ body {
 /* ---------- Code blocks ---------- */
 
 .code-block {
+  color: var(--colorNeutralForeground1);
   margin: 0 0 1em;
   border: 1px solid var(--colorNeutralStroke2);
   border-radius: 8px;
