@@ -96,12 +96,15 @@ enum MarkdownBlocks {
         let block = dropUnsourced(raw, count: sources.count)
         guard !sources.isEmpty, block.contains("["), !block.hasPrefix("```"), !block.hasPrefix("~~~") else { return block }
         var out = ""
-        var inCode = false
         var i = block.startIndex
         while i < block.endIndex {
             let c = block[i]
-            if c == "`" { inCode.toggle() }
-            if !inCode, c == "[" {
+            if c == "`", let end = codeSpanEnd(in: block, at: i) {
+                out += block[i..<end]
+                i = end
+                continue
+            }
+            if c == "[" {
                 var numbers: [Int] = []
                 var j = i
                 while j < block.endIndex, block[j] == "[", let n = citation(in: block, at: j, count: sources.count) {
@@ -128,27 +131,51 @@ enum MarkdownBlocks {
     static func dropUnsourced(_ block: String, count: Int) -> String {
         guard block.contains("["), !block.hasPrefix("```"), !block.hasPrefix("~~~") else { return block }
         var out = ""
-        var inCode = false
         var justDropped = false
+        // In m[2][3] the second index is glued too: it starts where a kept, glued one ended.
+        var gluedEnd: String.Index? = nil
         var i = block.startIndex
         while i < block.endIndex {
             let c = block[i]
-            if c == "`" { inCode.toggle() }
-            if !inCode, c == "[", let n = citation(in: block, at: i, count: 999), n.number > count,
+            if c == "`", let end = codeSpanEnd(in: block, at: i) {
+                out += block[i..<end]
+                i = end
+                justDropped = false
+                continue
+            }
+            if c == "[", let n = citation(in: block, at: i, count: 999), n.number > count,
                n.end == block.endIndex || block[n.end] != ":" {
-                let glued = !justDropped && (out.last.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false)
+                let glued = i == gluedEnd || (!justDropped && (out.last.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false))
                 if !glued {
                     if out.last == " " { out.removeLast() }
                     i = n.end
                     justDropped = true
                     continue
                 }
+                gluedEnd = n.end
             }
             justDropped = false
             out.append(c)
             i = block.index(after: i)
         }
         return out
+    }
+
+    /// The index just past the code span opening at `start` (a run of backticks, closed by a run of the same
+    /// length), or nil when it never closes.
+    static func codeSpanEnd(in block: String, at start: String.Index) -> String.Index? {
+        var runEnd = start
+        while runEnd < block.endIndex, block[runEnd] == "`" { runEnd = block.index(after: runEnd) }
+        let run = block[start..<runEnd]
+        var j = runEnd
+        while j < block.endIndex {
+            guard block[j] == "`" else { j = block.index(after: j); continue }
+            var k = j
+            while k < block.endIndex, block[k] == "`" { k = block.index(after: k) }
+            if block.distance(from: j, to: k) == run.count { return k }
+            j = k
+        }
+        return nil
     }
 
     /// A citation "[n]" starting at `start` (not a markdown link), with the index just past it.

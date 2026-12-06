@@ -2,7 +2,9 @@
  * Prices in replies ("gas runs $1.00 to $1.20 a therm") were read as inline math: everything between two dollar
  * signs became italic KaTeX. This escapes the dollar signs that can't open math, by Pandoc's rule: a closing $ has
  * a non-space character just before it and no digit just after it. So "$x^2$" and "$2x + 3 = 7$" stay math, while
- * "$1,500", "$5-$10" and "$5 and $10" stay money. Code spans, $$ display math and "\$" are left alone.
+ * "$1,500", "$5-$10" and "$5 and $10" stay money. Code spans, code fences, $$ display math and "\$" are left alone.
+ * A $$ in the middle of a line is display math only when what it wraps looks like math: otherwise it's a price
+ * level, as in "Joe's ($$) and Mike's ($$$)".
  */
 export function escapeCurrency(md: string): string {
   if (!md.includes("$")) return md;
@@ -15,11 +17,12 @@ export function escapeCurrency(md: string): string {
       i += 2;
       continue;
     }
-    if (c === "`") {
-      // A code span: copy through the matching run of backticks (or the rest of the line if it never closes).
-      const run = /^`+/.exec(md.slice(i))![0];
+    if (c === "`" || (c === "~" && md.startsWith("~~~", i) && atLineStart(md, i))) {
+      // A code span or fence: copy through the matching run (a fence still streaming runs to the end).
+      const run = (c === "`" ? /^`+/ : /^~+/).exec(md.slice(i))![0];
       const end = md.indexOf(run, i + run.length);
-      const stop = end < 0 ? i + run.length : end + run.length;
+      const fence = run.length >= 3 && atLineStart(md, i);
+      const stop = end >= 0 ? end + run.length : fence ? md.length : i + run.length;
       out += md.slice(i, stop);
       i = stop;
       continue;
@@ -30,11 +33,26 @@ export function escapeCurrency(md: string): string {
       continue;
     }
     if (md[i + 1] === "$") {
-      // Display math: copy through the closing $$.
-      const end = md.indexOf("$$", i + 2);
-      const stop = end < 0 ? md.length : end + 2;
-      out += md.slice(i, stop);
-      i = stop;
+      const run = /^\$+/.exec(md.slice(i))![0];
+      if (run.length === 2) {
+        // Display math: copy through the closing $$ (or to the end while it streams, on a line of its own).
+        const end = md.indexOf("$$", i + 2);
+        const own = atLineStart(md, i);
+        // Unclosed, it's math still arriving if the line ends there or the math starts at once ("$$\frac"); "$$ means
+        // moderate" is a price level.
+        if (end < 0 && own && !/^[ \t]/.test(md.slice(i + 2))) {
+          out += md.slice(i);
+          break;
+        }
+        const inner = end < 0 ? "" : md.slice(i + 2, end);
+        if (end >= 0 && md[end + 2] !== "$" && (own || (looksLikeMath(inner) && !inner.includes("\n\n")))) {
+          out += md.slice(i, end + 2);
+          i = end + 2;
+          continue;
+        }
+      }
+      out += "\\$".repeat(run.length);
+      i += run.length;
       continue;
     }
     const close = closingDollar(md, i);
@@ -69,5 +87,15 @@ function closingDollar(md: string, open: number): number {
   return -1;
 }
 
-/** Whether `md` still has math in it after escapeCurrency: an unescaped $. */
-export const hasMath = (md: string) => /(^|[^\\])\$/.test(md);
+/** At the start of its line, after any indent or blockquote marks. */
+function atLineStart(md: string, i: number): boolean {
+  let j = i - 1;
+  while (j >= 0 && (md[j] === " " || md[j] === "\t" || md[j] === ">")) j--;
+  return j < 0 || md[j] === "\n";
+}
+
+/** "a+b", "x^2", "\frac{1}{2}": a letter or digit and a math sign, with no space at either end. */
+const looksLikeMath = (s: string) => /^\S(?:[\s\S]*\S)?$/.test(s) && /[\p{L}\p{N}]/u.test(s) && /[\\^_{}=+\-*/<>]/.test(s);
+
+/** Whether `md` still has math in it after escapeCurrency: a $ that isn't escaped. */
+export const hasMath = (md: string) => /\$/.test(md.replace(/\\[\\$]/g, ""));

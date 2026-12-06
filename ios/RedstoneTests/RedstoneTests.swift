@@ -94,6 +94,15 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(MarkdownBlocks.linkCitations("Index arr[3] here.", sources: []), "Index arr[3] here.", "glued to a word: text")
         XCTAssertEqual(MarkdownBlocks.linkCitations("[1]: https://a.com", sources: []), "[1]: https://a.com", "a reference definition stays")
         XCTAssertEqual(MarkdownBlocks.linkCitations("Use `x[2]` and (see [4]).", sources: []), "Use `x[2]` and (see).")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Cell m[2][3] is set.", sources: []), "Cell m[2][3] is set.", "a glued run stays whole")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Try ``a [5]`` and ``b`c [6]``.", sources: []), "Try ``a [5]`` and ``b`c [6]``.", "double-backtick code is left alone")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Index [0] stays.", sources: []), "Index [0] stays.")
+    }
+
+    func testCitationsSkipCodeSpans() {
+        let sources = [Source(title: "A", url: "https://a.com/x", snippet: "")]
+        let out = MarkdownBlocks.linkCitations("See ``x [1]`` and [1].", sources: sources)
+        XCTAssertTrue(out.hasPrefix("See ``x [1]`` and [\u{00A0}a"), out)
     }
 
     func testOpenMarkersCloseWhileStreaming() {

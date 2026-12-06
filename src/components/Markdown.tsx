@@ -28,14 +28,18 @@ function remarkCitations() {
       if (!node.children) return;
       const out: MdNode[] = [];
       for (const child of node.children) {
-        if (child.type === "text" && child.value && /\[\d{1,3}\]/.test(child.value)) {
-          const re = /\[(\d{1,3})\]/g;
+        if (child.type === "text" && child.value && /\[[1-9]\d{0,2}\]/.test(child.value)) {
+          // Sources count from 1: "[0]" is always text.
+          const re = /\[([1-9]\d{0,2})\]/g;
           let last = 0;
+          let wasGlued = false;
           let m: RegExpExecArray | null;
           while ((m = re.exec(child.value))) {
             let before = child.value.slice(last, m.index);
             const spaced = before.endsWith(" ");
-            const glued = /[\p{L}\p{N}_]$/u.test(before);
+            // In m[2][3] the second index is glued too: it follows the first with nothing between.
+            const glued: boolean = /[\p{L}\p{N}_]$/u.test(before) || (wasGlued && before === "");
+            wasGlued = glued;
             if (spaced) before = before.slice(0, -1);
             if (before) out.push({ type: "text", value: before });
             const url = `#cite-${m[1]}${spaced ? "-sp" : ""}${glued ? "-w" : ""}`;
