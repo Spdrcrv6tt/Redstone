@@ -1,5 +1,5 @@
 import "server-only";
-import { spokenVoice, voice } from "./voice";
+import { spokenBaseVoice, spokenVoice, voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
 import { formatRun, runPython } from "./runner";
@@ -171,15 +171,33 @@ const memoryCheck = (userText: string, claimed: boolean) =>
 
 export type ToolName = keyof typeof TOOL_DEFS;
 
+/**
+ * Live: a reminder after what they said, and on each tool result, that the reply is heard, not read. The system
+ * prompt says so too, but a chat history full of Markdown or a page of search results pulls the model back to
+ * writing (a phone's spec sheet came out as "Key specs: Processor: ... Display: ..."). agent/eval/live_eval.py
+ * measures it.
+ */
+const SPOKEN_REMINDER =
+  "[Live voice, not from the user: they said this out loud and will hear your reply, not read it. Answer the way you would on a phone call: two or three short plain sentences, about 40 words, with no lists, headings, bold, tables, links, code or citation numbers. Steps, ideas, a recipe or a comparison: say the first two or three in one flowing sentence and offer the rest. Code: never write it out; say in a sentence what it would do and offer to put it in the chat. Only when they ask for detail, go to a short spoken paragraph or two.]";
+const SPOKEN_TOOL_NOTE = "(Live voice: tell them what matters from this in two or three spoken sentences, not a list.)";
+/**
+ * Live: past this many words (about a minute of speech) the reply stops at the next sentence end. The prompt keeps
+ * most replies near 50 words, but now and then the model still writes a whole article (a 500-word travel guide for
+ * "I'm thinking about a trip to Colorado"), which would take minutes to hear.
+ */
+const SPOKEN_WORD_LIMIT = 150;
+const SENTENCE_END = /(?:[.!?]["'”’)\]]?|\n)\s*$/;
+const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
 function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: ToolName[], preSearch: Source[] | null): string {
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
   const lines = [
-    `You are Redstone, a private assistant running on the user's own computer through Ollama (model: ${req.model}).`,
+    `You are Redstone, a private assistant running on the user's own computer through Ollama (model: ${req.model}).` +
+      (req.spoken ? " Right now you're in a live voice conversation: the user is talking to you out loud, and a voice reads your replies to them." : ""),
     `Today is ${today}.`,
     req.displayName?.trim() ? `The user's name is ${req.displayName.trim()}.` : "",
     "",
-    voice(),
-    ...(req.spoken ? ["", spokenVoice()] : []),
+    req.spoken ? spokenBaseVoice() : voice(),
   ];
   if (tools.length) {
     lines.push("", "Tools:");
@@ -214,6 +232,8 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
     lines.push("", "You cannot see images. If the user attaches one, say so.");
   }
   if (req.systemPrompt?.trim()) lines.push("", "Instructions from the user's settings:", req.systemPrompt.trim());
+  // Last, so it outweighs everything above it (formatting in the user's own instructions included).
+  if (req.spoken) lines.push("", spokenVoice());
   return lines.filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
 }
 
@@ -367,6 +387,12 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
   }
 
   const { system, ctx, fit, messages, think, options } = preparePrompt(req, model, tools, preSearch);
+  // At the end of what they said, in the request only (the stored message stays as they said it). As a message of
+  // its own it worked as well, but the model then often wrote out its planning ("The user wants a voice-friendly
+  // answer...") as the reply, and that gets spoken.
+  const said = messages.findLastIndex((m) => m.role === "user");
+  const saidText = said > 0 ? messages[said].content : "";
+  if (req.spoken && said > 0) messages[said] = { ...messages[said], content: `${saidText}\n\n${SPOKEN_REMINDER}` };
 
   const debug: DebugInfo = {
     model: req.model,
@@ -385,6 +411,7 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
   let imageJobs = 0;
   let last: { prompt?: number; output?: number; evalNs?: number; reason?: string } = {};
   let reply = "";
+  let spokenBefore = 0; // words said in earlier steps (before a tool call)
   let memoryCalled = false;
   const runCalls = (calls: OllamaToolCall[]) =>
     Promise.all(
@@ -428,14 +455,21 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
         firstTokenMs ??= Date.now() - started;
         content += m.content;
         emit({ t: "content", d: m.content });
+        // Leaving the loop cancels the request, so Ollama stops generating too.
+        if (req.spoken && SENTENCE_END.test(content) && spokenBefore + wordCount(content) > SPOKEN_WORD_LIMIT) {
+          last = { reason: "spoken limit" };
+          calls.length = 0;
+          break;
+        }
       }
       if (m?.tool_calls?.length) calls.push(...m.tool_calls);
       if (chunk.done) {
         last = { prompt: chunk.prompt_eval_count, output: chunk.eval_count, evalNs: chunk.eval_duration, reason: chunk.done_reason };
       }
     }
-    debug.steps.push({ step, toolCalls: calls.map((c) => c.function.name), ms: Date.now() - stepStart });
+    debug.steps.push({ step, toolCalls: calls.map((c) => c.function.name), ms: Date.now() - stepStart, ...(last.reason === "spoken limit" ? { note: `stopped at the spoken limit (${SPOKEN_WORD_LIMIT} words)` } : {}) });
     reply = content;
+    spokenBefore += wordCount(content);
     if (!calls.length) break;
     if (calls.some((c) => isMemoryTool(c.function.name))) memoryCalled = true;
 
@@ -443,7 +477,7 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
     if (content && !content.endsWith("\n")) emit({ t: "content", d: "\n\n" });
 
     const results = await runCalls(calls);
-    for (const r of results) messages.push({ role: "tool", tool_name: r.name, content: r.content });
+    for (const r of results) messages.push({ role: "tool", tool_name: r.name, content: req.spoken ? `${r.content}\n\n${SPOKEN_TOOL_NOTE}` : r.content });
   }
 
   // Nothing was saved this turn, but the reply says it noted something, or the user talked about themselves:
@@ -457,7 +491,8 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
     let note = "";
     const body = {
       model: req.model,
-      messages: [...messages, { role: "assistant", content: reply }, { role: "user", content: memoryCheck(lastUser?.content ?? "", claimed) }],
+      // Without the Live note: asked what the user told it, the model took the note for a preference to save.
+      messages: [...(req.spoken && said > 0 ? messages.map((m, i) => (i === said ? { ...m, content: saidText } : m)) : messages), { role: "assistant", content: reply }, { role: "user", content: memoryCheck(lastUser?.content ?? "", claimed) }],
       keep_alive: config.keepAlive,
       options: { ...options, num_predict: 600 },
       ...(model.capabilities.includes("thinking") ? { think: false } : {}),

@@ -6,6 +6,7 @@
 | `chat_eval_run.py` | Sends `chat_eval.py`'s prompts through the real chat turn endpoint (`POST /api/conversations/<id>/turns`, a fresh conversation per turn), in two conditions (`baseline`: run_python off, `tools`: on), and writes `results.jsonl`. Also records speed per turn (first token, first answer word, tokens/s, the memory check's time) and any memory saves; `--memory on` (the default, as in the apps) clears memory before every turn. Resumes where it stopped. | See below. |
 | `memory_eval.py` | Saved memory in chat: 46 scenarios, each from a known memory list, graded on the list afterwards. Does the model save facts asked for outright, mentioned in passing or shared in a follow-up; save nothing from trivia, one-off tasks, translations or secrets; update, forget and avoid duplicates; and use memories without dragging in unrelated ones. Also flags "noted" talk with no save, and saves that only the server's follow-up check caught. | Against a test server (below; it clears memory before every scenario): `python -X utf8 memory_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 2 --out memory.jsonl`, then `... grade memory.jsonl` |
 | `conversation_eval.py` | Holding a conversation: 29 scripted chats, 104 turns, graded by script. Recall within a chat (names, dates, numbers, a pasted memo, a correction, a running total, pronouns, "the second one", a 13-turn chat), instructions that must hold for later turns (length, Spanish, no lists, a nickname) and must not be saved for good when meant for one chat, small talk, bad news, pushback, a detour, a guessing game, not inventing things, and memory across chats. Records speed per turn. | Against a test server (it clears memory before every chat): `python -X utf8 conversation_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 2 --out conv.jsonl`, then `... grade conv.jsonl`; `... show conv.jsonl social_grief` prints a chat to read |
+| `live_eval.py` | Live voice: do spoken replies sound like a person talking? 16 chats sent with Live's settings (`spoken: true`, think off), including questions that pull toward lists (specs after a web search, steps, a recipe, a comparison, code) and a chat that starts typed with a Markdown table before switching to Live. Graded by script: no Markdown, code, links, citation numbers, emoji or em dashes, and at most 75 words (170 when the user asked for detail). | Against a test server (it clears memory before every chat): `python -X utf8 live_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 3 --out live.jsonl`, then `... grade live.jsonl`; `... show live.jsonl router` |
 | `code_suite.py` | Redstone Code (the agent host): 22 tasks in fresh copies of `code_suite_templates/`, each checked by script (bug fixes, a server with tests, refactors, CAD, a PDF, refusing secrets, web search...). | Against a test agent host; see its docstring. Rounds go to `runs/`. |
 
 ## Running the chat eval without touching the real chat list
@@ -73,3 +74,23 @@ this when asked.
 Speed in conversation: median reply 3.0 s, first token 0.34 s, first answer word 1.05 s, about 105 tokens/s. In the
 13-turn chat the prompt grows from about 4,500 to 6,500 tokens and the first token still comes in 0.35 to 0.5 s
 (Ollama reuses the cached prefix).
+
+## Live voice eval results (Dec 6, 2026, qwen4:35b-a3b-64k, think off as Live sends it)
+
+| Version | Clean chats | Median / longest reply | Notes |
+|---|---|---|---|
+| As deployed Dec 5 (`live-results-before.jsonl`, 1 run) | 4/16 | 122 / 1,037 words | Markdown lists, bold and headings; a phone's spec sheet as "Key specs: Processor: ..."; 1,037 words with headings for "explain in detail" |
+| With the fixes below (`live-results.jsonl`, 4 runs) | 55/64 | 53 / 122 words | Misses: replies of 76 to 105 words, and code requests (3 of 4 still wrote a code block, which the voice replaces with "I've put the code in the chat") |
+
+Fixes (src/server/agent.ts, voice.ts): in Live the system prompt says up front that the user is talking out loud,
+leaves out the text voice's writing rules (the Formatting and Code sections, bullets, headings, bold, "a thorough
+answer"), and puts the spoken rules last. A short note is added to the end of what the user said (in the request only,
+never stored): two or three plain sentences, about 40 words, steps and lists said as a sentence, code offered for the
+chat. Tool results get a one-line reminder too, because search results pulled replies back into lists. A reply past 150
+words stops at the next sentence end.
+
+Two things that looked fine and weren't: the same note as a message of its own was followed as well, but the model
+then often wrote its planning as the reply ("The user wants a voice-friendly answer..."), which a voice reads out
+(1 of 171 replies with the note attached to the user's words, 2 to 7 per run as its own message). And the memory
+follow-up check, seeing the note, saved it as a preference ("Sam prefers short, plain spoken answers"), so the check
+gets the user's words without it.
