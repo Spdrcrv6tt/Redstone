@@ -47,4 +47,5 @@ the user's message talks about themselves ("I", "my", "we"...), or the reply cla
 Evening speed: first streamed token 0.4 s, first answer word 2.0 s (2.9 s with Python), about 115 tokens/s, every reply
 ended on its own (no length cutoffs). The memory check ran on 24 of 120 turns (questions worded with "I" or "we"),
 took 1.0 to 1.4 s after the reply, and saved nothing: no false saves from eval questions. The morning run was slower
-across the board, including items the memory changes don't touch, so the speed difference is load on the PC, not code.
+across the board, even on items memory doesn't touch, so the speed difference is most likely other load on the PC
+that morning, not code.
