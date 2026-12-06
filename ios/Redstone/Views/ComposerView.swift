@@ -60,8 +60,9 @@ struct ComposerView: View {
             }
         }
         // Leaving the chat (another chat, Redstone Code) ends dictation, so the mic never stays on unseen and
-        // nothing lands in a box that isn't on screen. The box keeps what was heard.
-        .onChange(of: chat.selectedId) { _, _ in dictation.cancel() }
+        // nothing lands in a box that isn't on screen. The box keeps what was heard. `moves`, not `selectedId`:
+        // a new chat gets its id when the first reply starts, and dictating a follow-up then must go on.
+        .onChange(of: chat.moves) { _, _ in dictation.cancel() }
         .onDisappear { dictation.cancel() }
     }
 

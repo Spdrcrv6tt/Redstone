@@ -27,6 +27,9 @@ struct LiveTurn: Equatable, Sendable {
 final class ChatStore {
     var conversations: [ConversationMeta] = []
     var selectedId: String?
+    /// Goes up each time the screen moves to another chat (opening one, a new chat, Live starting or ending in
+    /// one). Not when the first reply of a new chat gives it its id: the user is still in the same chat.
+    private(set) var moves = 0
     var messages: [Message] = []
     var live: LiveTurn? {
         didSet { if (live != nil) != liveActive { liveActive = live != nil } }
@@ -107,6 +110,7 @@ final class ChatStore {
     }
 
     func newChat() {
+        if selectedId != nil || !messages.isEmpty { moves += 1 }
         detach()
         selectedId = nil
         messages = []
@@ -115,6 +119,7 @@ final class ChatStore {
     }
 
     func open(_ id: String) async {
+        if selectedId != id { moves += 1 }
         detach()
         selectedId = id
         error = nil
@@ -212,6 +217,7 @@ final class ChatStore {
     func beginLive() -> String {
         if let id = selectedId { return id }
         let id = UUID().uuidString.lowercased()
+        moves += 1
         detach()
         selectedId = id
         error = nil
@@ -237,6 +243,7 @@ final class ChatStore {
     /// The server started a Live reply as an ordinary turn: show it like a typed one.
     func attachLiveTurn(turnId: String, conversationId: String) {
         if selectedId != conversationId {
+            moves += 1
             selectedId = conversationId
             messages = cache.messages(conversationId)
         }
@@ -250,6 +257,7 @@ final class ChatStore {
     func endLive(_ conversationId: String) {
         guard selectedId == conversationId, messages.isEmpty, live == nil,
               !conversations.contains(where: { $0.id == conversationId }) else { return }
+        moves += 1
         selectedId = nil
     }
 
