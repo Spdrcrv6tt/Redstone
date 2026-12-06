@@ -181,6 +181,42 @@ export type ToolName = keyof typeof TOOL_DEFS;
 const SPOKEN_REMINDER =
   "[Live voice, not from the user: they said this out loud and will hear your reply, not read it. Answer the way you would on a phone call: two or three short plain sentences, about 40 words, with no lists, headings, bold, tables, links, code or citation numbers. Steps, ideas, a recipe or a comparison: say the first two or three in one flowing sentence and offer the rest. Code: never write it out; say in a sentence what it would do and offer to put it in the chat. Only when they ask for detail, go to a short spoken paragraph or two.]";
 const SPOKEN_TOOL_NOTE = "(Live voice: tell them what matters from this in two or three spoken sentences, not a list.)";
+/** Sent once when a turn is about to end with nothing written for the user (see the tool loop). */
+const ANSWER_NOW =
+  "[Note, not from the user: no more tools are available for this reply. Answer their last message now from what you already have, and say briefly what you couldn't check.]";
+
+/**
+ * Instructions the user gave earlier in this chat that hold for every reply ("call me Captain from now on", "keep
+ * every answer under 40 words", "no bullet points in this chat"). The model follows them for a turn or two and then
+ * drifts, so they're repeated in a short note after the latest message, in the request only. Only sentences with a
+ * clear marker that they're meant to last count; one-off requests ("write me a poem") don't.
+ * agent/eval/conversation_eval.py's instructions group measures it.
+ */
+const LASTING =
+  /\b(?:from now on|going forward|from here on|for the rest of (?:this|the|our) (?:chat|conversation)|(?:in|for) this (?:chat|conversation)|until I say otherwise)\b|^(?:please\s+|and\s+|also\s+|ok(?:ay)?,?\s+)?(?:call me|always|never|stop|no more)\b|\b(?:you can|just|please|could you|can you) call me\b|\b(?:don't|do not)\b.*\b(?:again|anymore|any more)\b/i;
+
+export function standingInstructions(messages: { role: string; content: string }[]): string[] {
+  const found: string[] = [];
+  for (const m of messages) {
+    // Not from attached files or long pasted text, where "always" and "from now on" are someone else's words.
+    if (m.role !== "user" || m.content.length > 2000) continue;
+    const own = m.content.replace(/(`{3,})[^\n]*\n[\s\S]*?\n\1/g, "").replace(/^Attached file: .*$/gm, "");
+    for (const part of own.split(/(?<=[.!?])\s+|\n+/)) {
+      const sentence = part.trim();
+      if (sentence && sentence.length <= 240 && LASTING.test(sentence) && !found.includes(sentence)) found.push(sentence);
+    }
+  }
+  return found.slice(-5);
+}
+
+const standingNote = (said: string[]) => {
+  // A name to call them is easy to agree to and then never use, so it gets its own line.
+  const name = said
+    .map((s) => /\bcall me ["“]?([A-Z][\w'’-]*(?: [A-Z][\w'’-]*)?)/.exec(s)?.[1])
+    .filter(Boolean)
+    .at(-1);
+  return `[Note, not from the user: earlier in this chat they asked: ${said.map((s) => `"${s}"`).join(" ")} Keep doing what they asked in this reply too${said.length > 1 ? " (a later request overrides an earlier one)" : ""}${name ? `, and call them ${name} when you address them in it` : ""}, without mentioning this note.]`;
+};
 /**
  * Live: past this many words (about a minute of speech) the reply stops at the next sentence end. The prompt keeps
  * most replies near 50 words, but now and then the model still writes a whole article (a 500-word travel guide for
@@ -403,7 +439,9 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   // answer...") as the reply, and that gets spoken.
   const said = messages.findLastIndex((m) => m.role === "user");
   const saidText = said > 0 ? messages[said].content : "";
-  if (req.spoken && said > 0) messages[said] = { ...messages[said], content: `${saidText}\n\n${SPOKEN_REMINDER}` };
+  const standing = said > 0 ? standingInstructions(messages.slice(0, said)) : [];
+  const notes = [...(standing.length ? [standingNote(standing)] : []), ...(req.spoken ? [SPOKEN_REMINDER] : [])];
+  if (notes.length) messages[said] = { ...messages[said], content: [saidText, ...notes].join("\n\n") };
 
   const debug: DebugInfo = {
     model: req.model,
@@ -440,9 +478,11 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
       })
     );
 
-  for (let step = 0; step <= config.maxToolSteps; step++) {
+  let wrote = false; // any reply text sent to the user this turn
+  let rescued = false;
+  for (let step = 0; ; step++) {
     const stepStart = Date.now();
-    const finalStep = step === config.maxToolSteps;
+    const finalStep = step >= config.maxToolSteps;
     const body: Record<string, unknown> = {
       model: req.model,
       messages,
@@ -467,6 +507,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
       if (m?.content) {
         firstTokenMs ??= Date.now() - started;
         content += m.content;
+        if (m.content.trim()) wrote = true;
         emit({ t: "content", d: m.content });
         // Leaving the loop cancels the request, so Ollama stops generating too.
         if (req.spoken && SENTENCE_END.test(content) && spokenBefore + wordCount(content) > SPOKEN_WORD_LIMIT) {
@@ -483,7 +524,22 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     debug.steps.push({ step, toolCalls: calls.map((c) => c.function.name), ms: Date.now() - stepStart, ...(last.reason === "spoken limit" ? { note: `stopped at the spoken limit (${SPOKEN_WORD_LIMIT} words)` } : {}) });
     reply = content;
     spokenBefore += wordCount(content);
-    if (!calls.length) break;
+    // Out of tool steps: the request offered no tools, but a model can still write a call, which Ollama parses.
+    // Don't run it.
+    if (finalStep) calls.length = 0;
+    if (!calls.length) {
+      // Nothing written for the user (it spent its last step asking for one more tool, or stopped after a tool's
+      // result without a word): once, ask for the answer from what it has, with no tools. Seen in the style eval:
+      // seven tool calls in 126 s, then an empty reply.
+      if (!wrote && !imageJobs && !rescued && !signal.aborted) {
+        rescued = true;
+        messages.push({ role: "user", content: ANSWER_NOW });
+        debug.steps[debug.steps.length - 1].note = "nothing written; asked for the answer without tools";
+        step = Math.max(step, config.maxToolSteps - 1);
+        continue;
+      }
+      break;
+    }
     if (calls.some((c) => isMemoryTool(c.function.name))) memoryCalled = true;
 
     messages.push({ role: "assistant", content, ...(thinking ? { thinking } : {}), tool_calls: calls });
@@ -493,10 +549,26 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     for (const r of results) messages.push({ role: "tool", tool_name: r.name, content: req.spoken ? `${r.content}\n\n${SPOKEN_TOOL_NOTE}` : r.content });
   }
 
+  // The reply is finished: say so now, so the apps show it and Live speaks its last sentence without waiting on
+  // the memory check below (a save it makes still arrives as a tool event before turn_end).
+  emit({
+    t: "done",
+    stats: {
+      promptTokens: last.prompt,
+      outputTokens: last.output,
+      tokensPerSecond: last.output && last.evalNs ? +(last.output / (last.evalNs / 1e9)).toFixed(1) : undefined,
+      firstTokenMs,
+      totalMs: Date.now() - started,
+      doneReason: last.reason,
+      contextLength: ctx,
+      trimmedMessages: fit.trimmed || undefined,
+    },
+  });
+
   // Nothing was saved this turn, but the reply says it noted something, or the user talked about themselves:
   // one short call (no thinking, only the memory tools, its words dropped) gives the model a second look.
   // Models answer the question and forget to save; asked on its own, the same model judges it well.
-  // It runs after the reply has streamed, from Ollama's cached prefix, so it costs about a second.
+  // It runs after the reply has been sent, from Ollama's cached prefix, and takes 0.3 to 1 s.
   const claimed = CLAIMS_MEMORY.test(reply);
   if (tools.includes("remember") && !memoryCalled && !signal.aborted && reply && (claimed || ABOUT_SELF.test(lastUser?.content ?? ""))) {
     const stepStart = Date.now();
@@ -504,8 +576,9 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     let note = "";
     const body = {
       model: req.model,
-      // Without the Live note: asked what the user told it, the model took the note for a preference to save.
-      messages: [...(req.spoken && said > 0 ? messages.map((m, i) => (i === said ? { ...m, content: saidText } : m)) : messages), { role: "assistant", content: reply }, { role: "user", content: memoryCheck(lastUser?.content ?? "", claimed) }],
+      // Without the notes on what they said: asked what the user told it, the model took the Live note for a
+      // preference to save.
+      messages: [...(notes.length ? messages.map((m, i) => (i === said ? { ...m, content: saidText } : m)) : messages), { role: "assistant", content: reply }, { role: "user", content: memoryCheck(lastUser?.content ?? "", claimed) }],
       keep_alive: config.keepAlive,
       options: { ...options, num_predict: 600 },
       ...(model.capabilities.includes("thinking") ? { think: false } : {}),
@@ -526,19 +599,6 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   }
 
   if (req.debug) emit({ t: "debug", data: debug });
-  emit({
-    t: "done",
-    stats: {
-      promptTokens: last.prompt,
-      outputTokens: last.output,
-      tokensPerSecond: last.output && last.evalNs ? +(last.output / (last.evalNs / 1e9)).toFixed(1) : undefined,
-      firstTokenMs,
-      totalMs: Date.now() - started,
-      doneReason: last.reason,
-      contextLength: ctx,
-      trimmedMessages: fit.trimmed || undefined,
-    },
-  });
 }
 
 async function runTool(
