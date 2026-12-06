@@ -15,7 +15,7 @@ enum AttachmentIntake {
         var skipped: [String] = []
     }
 
-    static func image(_ image: UIImage, name: String) -> PendingAttachment? {
+    nonisolated static func image(_ image: UIImage, name: String) -> PendingAttachment? {
         let resized = image.resizedToFit(2048)
         guard let jpeg = resized.jpegData(compressionQuality: 0.85) else { return nil }
         let jpegName = (name as NSString).deletingPathExtension + ".jpg"
@@ -27,7 +27,7 @@ enum AttachmentIntake {
         for (i, item) in items.enumerated() {
             let name = items.count > 1 ? "Photo \(i + 1).jpg" : "Photo.jpg"
             // Data loads any format the library holds (HEIC included); iCloud photos download first.
-            if let data = try? await item.loadTransferable(type: Data.self), let picked = UIImage(data: data), let a = image(picked, name: name) {
+            if let data = try? await item.loadTransferable(type: Data.self), let a = await imageInBackground(data, name: name) {
                 out.attachments.append(a)
             } else {
                 out.skipped.append(name)
@@ -42,9 +42,9 @@ enum AttachmentIntake {
             let name = url.lastPathComponent
             guard let data = await read(url) else { out.skipped.append(name); continue }
             let type = UTType(filenameExtension: url.pathExtension)
-            if type?.conforms(to: .image) == true, let picked = UIImage(data: data), let a = image(picked, name: name) {
+            if type?.conforms(to: .image) == true, let a = await imageInBackground(data, name: name) {
                 out.attachments.append(a)
-            } else if let text = text(from: data, type: type), !text.trimmed.isEmpty, text.utf8.count <= maxText {
+            } else if let text = await textInBackground(data, type: type), !text.trimmed.isEmpty, text.utf8.count <= maxText {
                 let isPlain = type?.conforms(to: .pdf) == true || type?.conforms(to: .rtf) == true
                 out.attachments.append(PendingAttachment(name: name, mimeType: isPlain ? "text/plain" : type?.preferredMIMEType ?? "text/plain", kind: "text", data: text, size: text.utf8.count))
             } else {
@@ -52,6 +52,19 @@ enum AttachmentIntake {
             }
         }
         return out
+    }
+
+    // Decoding, resizing and encoding a few large photos, or reading a long PDF's text, took a visible moment on the
+    // main thread, so they run off it.
+    private static func imageInBackground(_ data: Data, name: String) async -> PendingAttachment? {
+        await Task.detached(priority: .userInitiated) {
+            guard let picked = UIImage(data: data) else { return nil }
+            return AttachmentIntake.image(picked, name: name)
+        }.value
+    }
+
+    private static func textInBackground(_ data: Data, type: UTType?) async -> String? {
+        await Task.detached(priority: .userInitiated) { AttachmentIntake.text(from: data, type: type) }.value
     }
 
     /// The file's bytes, read through a file coordinator so a file that lives in iCloud is downloaded first.
@@ -69,7 +82,7 @@ enum AttachmentIntake {
     }
 
     /// Text for a file: a PDF's text, RTF as plain text, or the file decoded as UTF-8, UTF-16 or Windows Latin.
-    static func text(from data: Data, type: UTType?) -> String? {
+    nonisolated static func text(from data: Data, type: UTType?) -> String? {
         if type?.conforms(to: .pdf) == true || data.starts(with: Array("%PDF".utf8)) {
             guard let pdf = PDFDocument(data: data) else { return nil }
             var pages: [String] = []

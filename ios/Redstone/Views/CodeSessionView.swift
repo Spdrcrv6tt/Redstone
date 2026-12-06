@@ -518,6 +518,8 @@ struct CodeComposer: View {
         .onChange(of: dictation.problem) { _, problem in
             if let problem { notice = problem }
         }
+        // Leaving the session ends dictation, so the mic never stays on unseen.
+        .onDisappear { dictation.cancel() }
     }
 
     private var card: some View {

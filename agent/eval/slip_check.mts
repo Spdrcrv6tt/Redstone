@@ -2,7 +2,7 @@
 // the slipped passage while the reply streams, real Chinese passes untouched, and bad mends are refused.
 //   node agent/eval/slip_check.mts            no server needed
 //   node agent/eval/slip_check.mts --live     also asks the model (Ollama, the live model tag) to mend each slip
-import { checkMend, findSlip, mendSlips, SlipGuard, slipFragment, slipNote } from "../../src/server/slips.ts";
+import { checkMend, findSlip, inCode, mayWantCjk, mendSlips, SlipGuard, slipFragment, slipNote } from "../../src/server/slips.ts";
 
 // Paragraphs from tonight's eval replies, each with a real slip, and what the slip should become.
 const SLIPS: [string, RegExp][] = [
@@ -86,6 +86,31 @@ check(checkMend("or宽 pappardelle if you have it\n", "or wide pappardelle if yo
   });
   check(asked.length === 2 && text === "it's moving heat. Then some clean text. And a spoonful of希腊 yogurt." && mended.length === 1, "mendSlips mends each slip once");
 }
+
+// CJK in code is meant, even glued to Latin letters; a slip after the code still counts.
+const CODE = [
+  "Here's the code:\n\n```python\n# 获取data from the API\nprint('你好world')\n```\n\nThat prints a greeting.",
+  "Use `你好world` as the test string, then check the output.",
+  '```js\nconst label = "iPhone用";\n```\nDone.',
+];
+for (const text of CODE) {
+  const ok = [1, 7, 42].every((seed) => {
+    const { shown, held } = stream(text, seed);
+    return !held.slipped && shown + held.text === text;
+  });
+  check(ok, `CJK in code passes: ${JSON.stringify(text.slice(0, 30))}`);
+}
+{
+  const text = "```py\nx = '你好world'\n```\nThe loop搬运s each item.";
+  const { shown, held } = stream(text, 3);
+  check(held.slipped && held.text.startsWith("loop搬运s") && shown + held.text === text, "slip after a code block still held");
+  const asked: string[] = [];
+  const all = "Then " + "loop搬运s each item. It prints `你好world` and stops.";
+  await mendSlips(all.slice(5), async (f) => (asked.push(f), f), (i) => inCode(all, 5 + i));
+  check(asked.length === 1, "mendSlips skips CJK in inline code");
+}
+check(inCode("a `b", 4) && !inCode("a `b` c", 7) && inCode("```\nx", 5) && !inCode("```\nx\n```\ny", 11), "inCode finds fences and inline code");
+check(mayWantCjk("Translate these strings for my app") && mayWantCjk("How do you say hi in Japanese?") && mayWantCjk("你好") && !mayWantCjk("How does a heat pump work?"), "mayWantCjk");
 
 if (process.argv.includes("--live")) {
   // One request per slip to the live model with the live settings (same tag and num_ctx, so Ollama doesn't reload).

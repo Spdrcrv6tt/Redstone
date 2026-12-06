@@ -1,15 +1,30 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
-import { Button, MessageBar, MessageBarActions, MessageBarBody, Spinner, Tooltip, makeStyles, tokens, mergeClasses } from "@fluentui/react-components";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContent,
+  DialogSurface,
+  DialogTitle,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  Spinner,
+  Tooltip,
+  makeStyles,
+  tokens,
+  mergeClasses,
+} from "@fluentui/react-components";
 import { CodeRegular, ComposeRegular, DismissRegular, NavigationRegular } from "@fluentui/react-icons";
 import { useChat } from "@/lib/chat";
 import { useUi } from "@/lib/ui";
 import { Sidebar } from "./Sidebar";
 import { Thread } from "./Thread";
 import { Composer } from "./Composer";
-import { SettingsDialog } from "./SettingsDialog";
 import { EmptyState } from "./EmptyState";
 import { ModelPicker } from "./ModelPicker";
 
@@ -24,6 +39,38 @@ const CodePanel = dynamic(
     ),
   { ssr: false },
 );
+
+// Settings, the same way: it loads the first time it opens (most visits never open it), then stays mounted so it can
+// animate closed.
+const SettingsDialog = dynamic(
+  () =>
+    import("./SettingsDialog").then(
+      (m) => m.SettingsDialog,
+      () => SettingsUnavailable,
+    ),
+  { ssr: false },
+);
+
+function SettingsUnavailable() {
+  const open = useUi((u) => u.settingsOpen);
+  const setSettings = useUi((u) => u.setSettings);
+  return (
+    <Dialog open={open} onOpenChange={(_, d) => setSettings(d.open)}>
+      <DialogSurface>
+        <DialogBody>
+          <DialogTitle>Settings didn&apos;t load</DialogTitle>
+          <DialogContent>Reload the page to open them.</DialogContent>
+          <DialogActions>
+            <Button onClick={() => setSettings(false)}>Close</Button>
+            <Button appearance="primary" onClick={() => location.reload()}>
+              Reload
+            </Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
 
 function PanelUnavailable() {
   const closePanel = useUi((s) => s.closePanel);
@@ -78,6 +125,9 @@ export function ChatApp() {
   const openPanel = useUi((u) => u.openPanel);
   const closePanel = useUi((u) => u.closePanel);
   const panelKey = useUi((u) => u.panelTick);
+  const settingsOpen = useUi((u) => u.settingsOpen);
+  const [settingsUsed, setSettingsUsed] = useState(false);
+  if (settingsOpen && !settingsUsed) setSettingsUsed(true);
 
   useEffect(() => {
     void init();
@@ -162,7 +212,7 @@ export function ChatApp() {
         </div>
       </main>
       {panel && <CodePanel key={panelKey} />}
-      <SettingsDialog />
+      {settingsUsed && <SettingsDialog />}
     </div>
   );
 }
