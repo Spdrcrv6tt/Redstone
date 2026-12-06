@@ -295,16 +295,22 @@ final class AttachAndSwipeTests: XCTestCase {
         photos.tap()
         // Pick the first photo in the library (the simulator ships a few) and add it.
         // On CI the simulator's library often never finishes loading; then this only checks that the picker opened.
+        // The picker runs in another process, so XCTest sees its cells but not as hittable: tap by position.
         let photo = app.images.matching(NSPredicate(format: "identifier BEGINSWITH 'PXGGridLayout'")).firstMatch
-        if photo.waitForExistence(timeout: 25), photo.isHittable {
+        if photo.waitForExistence(timeout: 25) {
             sleep(1)
             snap("A1-photos-picker")
-            photo.tap()
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             sleep(1)
-            let confirm = app.navigationBars.buttons["Add"]
-            if confirm.waitForExistence(timeout: 5) { confirm.tap() }
+            snap("A1a-photo-selected")
+            // The checkmark at the top right adds the selection (the composer's own "Add" is at the bottom).
+            let check = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add", "Done"])).allElementsBoundByIndex
+                .first { $0.frame.minY < 250 && $0.frame.midX > app.frame.midX }
+            (check?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                ?? app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165))).tap()
             XCTAssertTrue(app.buttons["Remove Photo.jpg"].waitForExistence(timeout: 15), "a picked photo shows in the composer")
             snap("A1b-photo-attached")
+            app.buttons["Remove Photo.jpg"].tap()
         } else {
             snap("A1-photos-picker")
             dismissPicker()
