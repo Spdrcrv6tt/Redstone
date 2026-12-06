@@ -143,6 +143,8 @@ export interface Message {
   error?: string;
   /** True when the user stopped the reply. */
   stopped?: boolean;
+  /** While the reply builds: what the model is doing ("Checking the date math"). Cleared when it's done. */
+  status?: string;
 }
 
 export interface ConversationMeta {

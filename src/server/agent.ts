@@ -4,6 +4,7 @@ import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
 import { formatRun, runPython } from "./runner";
 import * as store from "./store";
+import { StatusTracker } from "./thinking-status";
 import { imageSearch, readPage, webSearch } from "./web";
 import type {
   ChatEvent,
@@ -365,8 +366,18 @@ export function preparePrompt(req: ChatRequest, model: ModelInfo, tools: ToolNam
   return { system, ctx, fit, messages, think, options };
 }
 
-export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal): Promise<void> {
+export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSignal): Promise<void> {
   const started = Date.now();
+  // The status line in place of "Thinking" ("Searching for FAR exam topics", "Checking the date math"): set when a
+  // tool starts and when the thinking states a new step. See thinking-status.ts.
+  const status = new StatusTracker();
+  const emit: Emit = (ev) => {
+    emitEvent(ev);
+    if (ev.t === "tool_start") {
+      const text = status.tool(ev.name, ev.label);
+      if (text) emitEvent({ t: "status", text });
+    }
+  };
   const model = await getModel(req.model);
   if (!model) throw new Error(`The model "${req.model}" isn't installed in Ollama.`);
 
@@ -450,6 +461,8 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
         firstTokenMs ??= Date.now() - started;
         thinking += m.thinking;
         emit({ t: "thinking", d: m.thinking });
+        const text = status.thinking(m.thinking);
+        if (text) emit({ t: "status", text });
       }
       if (m?.content) {
         firstTokenMs ??= Date.now() - started;

@@ -165,6 +165,19 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
 
                 For anything that runs in a loop, take the median of a few dozen runs. If the numbers swing a lot, something else on the machine is competing for it, and that is worth knowing too.
                 """
+                // A moment of thinking first, its status line changing with each step, as the server sends it.
+                let steps: [(String, String)] = [
+                    ("Thinking about how to time a function", "The user wants to time a function. "),
+                    ("Comparing ContinuousClock and Date", "Let me compare ContinuousClock and Date: the clock is monotonic, Date can jump. "),
+                    ("Drafting the reply", "Now I'll draft the reply: measure, repeat, look at the spread."),
+                ]
+                for (status, thought) in steps {
+                    for ev in [TurnEvent.status(status), .thinking(thought)] {
+                        TurnReducer.apply(ev, to: &final)
+                        continuation.yield(ev)
+                    }
+                    try? await Task.sleep(for: .milliseconds(550))
+                }
                 // Like a real connection: text arrives in uneven bursts of a few words, not one at a time.
                 let words = reply.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
                 var i = 0

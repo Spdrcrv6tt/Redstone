@@ -186,20 +186,22 @@ interface BodyProps {
   thinking?: string;
   thinkingMs?: number;
   thinkingLive?: boolean;
+  /** What the model is doing right now, shown in place of "Thinking". */
+  status?: string;
   tools?: ToolEvent[];
   images?: GeneratedImage[];
   streaming: boolean;
 }
 
-function AssistantBody({ messageId, content, thinking, thinkingMs, thinkingLive, tools, images, streaming }: BodyProps) {
+function AssistantBody({ messageId, content, thinking, thinkingMs, thinkingLive, status, tools, images, streaming }: BodyProps) {
   const s = useStyles();
   const sources = useMemo<Source[]>(() => citationSources(tools), [tools]);
   const waiting = streaming && !content && !thinking && !tools?.length;
   return (
     <>
-      {thinking && <Thinking text={thinking} ms={thinkingMs} live={!!thinkingLive} />}
+      {thinking && <Thinking text={thinking} ms={thinkingMs} live={!!thinkingLive} status={status} />}
       {!!tools?.length && <ToolActivity tools={tools} />}
-      {waiting && <div className={s.waiting}>Waiting for the model<span className={s.cursor} style={{ marginLeft: 6 }} /></div>}
+      {waiting && <div className={s.waiting}>{status ?? "Waiting for the model"}<span className={s.cursor} style={{ marginLeft: 6 }} /></div>}
       {content && <Markdown text={content} streaming={streaming} sources={sources} messageId={messageId} />}
       {!!images?.length && (
         <div className={s.images}>
@@ -278,6 +280,7 @@ export function LiveMessage() {
         thinking={m.thinking}
         thinkingMs={m.thinkingMs}
         thinkingLive={!!m.thinking && m.thinkingMs === undefined && !m.content}
+        status={writing ? m.status : undefined}
         tools={m.tools}
         images={m.images}
         streaming={writing}

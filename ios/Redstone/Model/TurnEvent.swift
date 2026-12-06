@@ -115,7 +115,10 @@ enum TurnReducer {
             }
         case let .imageError(id, message):
             patchImage(&m, id) { $0.status = "error"; $0.error = message; $0.progress = nil }
+        case .status(let text):
+            m.status = text
         case .done(let stats):
+            m.status = nil
             m.stats = stats
             if m.thinkingMs == nil, m.thinking != nil, let start = m.thinkingStartedAt { m.thinkingMs = now - start }
         case .error(let message):
@@ -134,7 +137,7 @@ enum TurnReducer {
             }
         case .turnEnd(let final):
             m = final
-        case .turn, .status, .debug, .other:
+        case .turn, .debug, .other:
             break
         }
     }

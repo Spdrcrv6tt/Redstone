@@ -396,6 +396,7 @@ private struct BuildingStatus: View {
     let message: Message
 
     private var status: String {
+        if let status = message.status, message.content.isEmpty { return status }
         if message.tools?.contains(where: { $0.status == "running" }) == true { return "Searching" }
         if !message.content.isEmpty { return "Writing" }
         if !(message.thinking ?? "").isEmpty { return "Thinking" }

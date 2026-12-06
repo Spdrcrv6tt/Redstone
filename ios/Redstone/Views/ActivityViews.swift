@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// The model's reasoning, inline above the reply: while it thinks, the last lines stream past in a short
-/// window that fades at the top; once it answers, it folds to "Thought for 4 s", which opens it again.
+/// The model's reasoning, inline above the reply: while it thinks, the head says what it's doing ("Checking the
+/// date math", "Reading nytimes.com") and the last lines stream past in a short window that fades at the top; once
+/// it answers, it folds to "Thought for 4 s", which opens it again.
 struct ThinkingView: View {
     let text: String
     let ms: Double?
     let live: Bool
+    var status: String? = nil
     @State private var open = false
 
     var body: some View {
@@ -16,7 +18,11 @@ struct ThinkingView: View {
                 HStack(spacing: 8) {
                     if live {
                         ThinkingMark(size: 18)
-                        ShimmerText(text: "Thinking")
+                        // Each new step slides in over the last.
+                        ShimmerText(text: status ?? "Thinking")
+                            .lineLimit(1)
+                            .id(status ?? "Thinking")
+                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity.combined(with: .offset(y: -6))))
                     } else {
                         Text("Thought for \(Self.duration(ms))")
                         Image(systemName: "chevron.right")
@@ -30,7 +36,7 @@ struct ThinkingView: View {
             }
             .buttonStyle(.plain)
             .disabled(live)
-            .accessibilityLabel(live ? "Thinking" : open ? "Hide thinking" : "Show thinking, thought for \(Self.duration(ms))")
+            .accessibilityLabel(live ? (status ?? "Thinking") : open ? "Hide thinking" : "Show thinking, thought for \(Self.duration(ms))")
 
             if live || open {
                 ScrollViewReader { proxy in
@@ -60,6 +66,7 @@ struct ThinkingView: View {
             }
         }
         .animation(.smooth(duration: 0.3), value: live)
+        .animation(.smooth(duration: 0.35), value: status)
     }
 
     static func duration(_ ms: Double?) -> String {

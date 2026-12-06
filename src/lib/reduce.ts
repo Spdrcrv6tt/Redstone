@@ -6,6 +6,8 @@ import type { Message, ToolEvent, TurnEvent } from "./types";
  */
 export function applyEvent(m: Message, ev: TurnEvent, now = Date.now()): Message {
   switch (ev.t) {
+    case "status":
+      return { ...m, status: ev.text };
     case "thinking":
       return { ...m, thinking: (m.thinking ?? "") + ev.d, thinkingStartedAt: m.thinkingStartedAt ?? now };
     case "content": {
@@ -35,7 +37,7 @@ export function applyEvent(m: Message, ev: TurnEvent, now = Date.now()): Message
     case "image_error":
       return patchImage(m, ev.id, { status: "error", error: ev.message, progress: undefined });
     case "done":
-      return { ...m, stats: ev.stats, thinkingMs: m.thinkingMs ?? (m.thinkingStartedAt && m.thinking ? now - m.thinkingStartedAt : undefined) };
+      return { ...m, status: undefined, stats: ev.stats, thinkingMs: m.thinkingMs ?? (m.thinkingStartedAt && m.thinking ? now - m.thinkingStartedAt : undefined) };
     case "error":
       return { ...m, error: ev.message };
     case "stopped":

@@ -441,6 +441,40 @@ body {
 .thinking-body.live {
   max-height: 180px;
 }
+/* The live status line: each new step fades in, and a soft shine runs across it while the model works. */
+.thinking-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: linear-gradient(90deg, var(--colorNeutralForeground3) 0%, var(--colorNeutralForeground1) 50%, var(--colorNeutralForeground3) 100%);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation:
+    rs-status-in 240ms ease-out,
+    rs-shine 1.8s linear infinite;
+}
+@keyframes rs-status-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@keyframes rs-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-status {
+    animation: none;
+    color: var(--colorNeutralForeground3);
+  }
+}
 .tools {
   display: flex;
   flex-direction: column;

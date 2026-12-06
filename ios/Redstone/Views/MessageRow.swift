@@ -168,13 +168,13 @@ struct AssistantBody: View {
             if waiting {
                 HStack(spacing: 10) {
                     ThinkingMark(size: 22)
-                    ShimmerText(text: "Working on it")
+                    ShimmerText(text: message.status ?? "Working on it")
                 }
                 .font(.body)
                 .transition(.opacity)
             }
             if !thinking.isEmpty {
-                ThinkingView(text: thinking, ms: message.thinkingMs, live: streaming && message.content.isEmpty && message.thinkingMs == nil)
+                ThinkingView(text: thinking, ms: message.thinkingMs, live: streaming && message.content.isEmpty && message.thinkingMs == nil, status: streaming ? message.status : nil)
             }
             if let tools = message.tools, !tools.isEmpty {
                 ToolActivityView(tools: tools) { safariURL = $0 }

@@ -214,6 +214,8 @@ struct Message: Codable, Hashable, Identifiable, Sendable {
     var stats: TurnStats?
     var error: String?
     var stopped: Bool?
+    /// While the reply builds: what the model is doing ("Checking the date math"). Cleared when it's done.
+    var status: String?
 
     var isUser: Bool { role == "user" }
 
