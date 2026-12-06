@@ -620,6 +620,10 @@ class Reply:
                     first = False
                 if t == "done":
                     self.generated = True
+                    # The reply's text is final (the server may still be checking memory): speak the last sentence now.
+                    if not self.interrupted:
+                        for sentence in seg.flush():
+                            await self.queue.put(sentence)
                 if t == "turn":
                     self.turn_id = e.get("turnId")
                     self.message_id = (e.get("assistant") or {}).get("id")
@@ -698,12 +702,18 @@ DICTATE_PAUSE_MS = 350  # a pause this long closes a stretch of speech, which is
 DICTATE_MIN_S = 1.0  # shorter stretches wait for the next pause: the recognizer does better with more context
 DICTATE_MAX_STRETCH_S = 15  # a stretch with no pause in it is cut here anyway
 MAX_DICTATION_S = 600
+# The open stretch is transcribed again this often while they talk, so the words show as they're said. Slower when a
+# pass takes longer (a long stretch, or Live using the recognizer), so it never queues up behind itself.
+INTERIM_MS = 450
+INTERIM_MIN_S = 0.4
 
 
 class Dictation:
     """One recording from the mic button: audio in, text out, no reply. Each stretch of speech is transcribed
     at the next pause while they keep talking (sent back as `partial`), so the text is nearly done when they
-    stop; then the chat model cleans it up with the conversation as context (`final`). See PROTOCOL.md."""
+    stop; then the chat model cleans it up with the conversation as context (`final`). In between, the open stretch
+    is transcribed again every half second or so, so the words show while they're said (`partial` with `stable`, how
+    much of the text is settled). See PROTOCOL.md."""
 
     def __init__(self, ws: ServerConnection, auth: str, eng: Engines, http: aiohttp.ClientSession) -> None:
         self.ws, self.auth, self.eng, self.http = ws, auth, eng, http
@@ -718,6 +728,11 @@ class Dictation:
         self.texts: list[str] = []
         self.chain: asyncio.Task | None = None  # transcriptions run one after another, in order
         self.asr_ms = 0.0
+        self.stretch_id = 0  # bumped at each cut, so a late guess for a stretch already cut is dropped
+        self.interim: asyncio.Task | None = None
+        self.interim_at = 0.0
+        self.interim_gap = INTERIM_MS / 1000
+        self.interims = 0
 
     async def send(self, msg: dict) -> None:
         try:
@@ -755,14 +770,40 @@ class Dictation:
         length_s = len(self.stretch) * FRAME_MS / 1000
         if (self.silence_ms >= DICTATE_PAUSE_MS and length_s >= DICTATE_MIN_S) or length_s >= DICTATE_MAX_STRETCH_S:
             self.cut()
+            return
+        now = time.monotonic()
+        # Not while an earlier stretch is still being transcribed: that guess would show without its words, and it
+        # would hold the one recognizer ahead of them.
+        if (length_s >= INTERIM_MIN_S and self.silence_ms < DICTATE_PAUSE_MS and now - self.interim_at >= self.interim_gap
+                and (self.interim is None or self.interim.done()) and (self.chain is None or self.chain.done())):
+            self.interim_at = now
+            self.interim = asyncio.ensure_future(self.guess(np.concatenate(self.stretch), self.stretch_id))
 
     def cut(self) -> None:
         if self.voiced * FRAME_MS < 150:  # a click or a breath, not words
             self.stretch, self.voiced = self.stretch[-PREROLL:], 0
+            self.stretch_id += 1  # and a guess made from it is dropped
             return
         audio = np.concatenate(self.stretch)
         self.stretch, self.voiced, self.silence_ms = [], 0, 0.0
+        self.stretch_id += 1
         self.chain = asyncio.ensure_future(self.transcribe(audio, self.chain))
+
+    async def guess(self, audio: np.ndarray, stretch_id: int) -> None:
+        """The open stretch so far, for showing while they talk. Dropped if the stretch was cut meanwhile."""
+        t = time.monotonic()
+        try:
+            text = (await asyncio.get_running_loop().run_in_executor(ASR_POOL, self.eng.asr, audio)).strip()
+        except Exception as e:
+            log("dictation: interim asr failed:", e)
+            return
+        took = time.monotonic() - t
+        self.interim_gap = max(INTERIM_MS / 1000, took * 1.5)
+        self.interims += 1
+        if stretch_id != self.stretch_id or not (text and has_words(text)) or (self.chain and not self.chain.done()):
+            return
+        settled = " ".join(self.texts)
+        await self.send({"t": "partial", "text": f"{settled} {text}".strip(), "stable": len(settled)})
 
     async def transcribe(self, audio: np.ndarray, before: asyncio.Task | None) -> None:
         if before:
@@ -776,7 +817,8 @@ class Dictation:
         self.asr_ms += 1000 * (time.monotonic() - t)
         if text and has_words(text):
             self.texts.append(text)
-            await self.send({"t": "partial", "text": " ".join(self.texts)})
+            settled = " ".join(self.texts)
+            await self.send({"t": "partial", "text": settled, "stable": len(settled)})
 
     async def finish(self) -> None:
         """They tapped stop: transcribe what's left, clean it up, send `final`."""
@@ -798,7 +840,7 @@ class Dictation:
             except Exception as e:
                 log("dictation: clean-up failed, sending what was heard:", e)
         log(
-            f"dictation: {self.frames * FRAME_MS / 1000:.1f}s of audio, {len(self.texts)} stretches, asr {self.asr_ms:.0f}ms, "
+            f"dictation: {self.frames * FRAME_MS / 1000:.1f}s of audio, {len(self.texts)} stretches, {self.interims} interim passes, asr {self.asr_ms:.0f}ms, "
             f"stop to text {1000 * (time.monotonic() - stopped):.0f}ms"
         )
         await self.send({"t": "final", "text": text, "raw": heard})
@@ -842,8 +884,9 @@ async def dictate(ws: ServerConnection, eng: Engines, http: aiohttp.ClientSessio
     except ConnectionClosed:
         pass
     finally:
-        if d.chain and not d.chain.done():
-            d.chain.cancel()
+        for task in (d.chain, d.interim):
+            if task and not task.done():
+                task.cancel()
     try:
         await ws.close()
     except Exception:
