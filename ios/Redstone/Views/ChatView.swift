@@ -220,19 +220,7 @@ struct ChatScreen: View {
             .safeAreaPadding(.bottom, barHeight)
             // and fades out just above the bar, the way content fades under system bars, so text never
             // shows crisp between the pieces of glass. Only the thread fades; the glow behind stays.
-            .mask {
-                GeometryReader { geo in
-                    let fadeEnd = barTop - geo.frame(in: .global).minY + 10
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 34)
-                        Color.clear
-                            .frame(height: max(0, geo.size.height - fadeEnd))
-                    }
-                }
-                .ignoresSafeArea()
-            }
+            .mask { ThreadMask(barTop: barTop) }
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -389,6 +377,35 @@ private struct LiveReply: View {
                 if has { chat.beginReveal() }
             }
         }
+    }
+}
+
+/// What a thread shows through: nothing under the status bar (text there clashed with the clock), fading in over the
+/// floating header's height, and fading out again just above the floating composer.
+struct ThreadMask: View {
+    let barTop: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            let minY = geo.frame(in: .global).minY
+            let fadeEnd = barTop - minY + 10
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: max(0, Self.statusBar - minY))
+                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 40)
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 34)
+                Color.clear
+                    .frame(height: max(0, geo.size.height - fadeEnd))
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private static var statusBar: CGFloat {
+        (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow?.safeAreaInsets.top ?? 54
     }
 }
 
