@@ -158,17 +158,39 @@ class KokoroTts:
     def voice(self, name: str):
         return name if name in self.VOICES else "bm_fable"
 
-    def stream(self, text: str, voice: str, stop: threading.Event, speed: float = 1.1) -> Iterator[np.ndarray]:
+    # John asked for a quicker pace (Dec 6 2026): 1.2 is about 10% quicker than the old 1.1 and still clear.
+    SPEED = 1.2
+    # Each sentence comes with ~60 ms of silence before it and ~110 ms after; trimmed to these, back-to-back
+    # sentences sound like one person talking rather than lines read one at a time.
+    LEAD_S, TAIL_S = 0.03, 0.07
+
+    def stream(self, text: str, voice: str, stop: threading.Event, speed: float | None = None) -> Iterator[np.ndarray]:
         v = self.voice(voice)
         lang = "en-gb" if v.startswith("b") else "en-us"
         with self._lock:
-            audio, sr = self.model.create(text, voice=v, speed=speed, lang=lang)
-        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+            audio, sr = self.model.create(text, voice=v, speed=speed or self.SPEED, lang=lang)
+        audio = self.trim(np.asarray(audio, dtype=np.float32).reshape(-1), sr)
         step = sr // 4
         for i in range(0, len(audio), step):
             if stop.is_set():
                 return
             yield audio[i : i + step]
+
+    @classmethod
+    def trim(cls, audio: np.ndarray, sr: int, threshold: float = 0.01) -> np.ndarray:
+        loud = np.flatnonzero(np.abs(audio) > threshold)
+        if len(loud) == 0:
+            return audio
+        start = max(0, int(loud[0] - cls.LEAD_S * sr))
+        end = min(len(audio), int(loud[-1] + cls.TAIL_S * sr))
+        out = audio[start:end].copy()
+        # A short fade at each cut, so trimming never clicks.
+        fade = min(len(out) // 2, int(0.005 * sr))
+        if fade > 0:
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            out[:fade] *= ramp
+            out[-fade:] *= ramp[::-1]
+        return out
 
 
 class Engines:
