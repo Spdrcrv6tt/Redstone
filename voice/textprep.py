@@ -94,9 +94,12 @@ class Segmenter:
         """Index just past a comma, semicolon, colon or dash that closes a clause of two words or more."""
         for m in re.finditer(r"[,;:]\s+|\s[—–]\s+", b):
             head = b[: m.start()]
-            # Not inside markup that the rest of the sentence closes.
-            if head.count("**") % 2 or head.count("`") % 2 or head.count("[") != head.count("]"):
-                return None
+            # Not inside markup that the rest of the sentence closes (*single* and _underscore_ emphasis too, but
+            # not a "* " list marker): try the next comma.
+            inline = re.sub(r"(?m)^\s*[*+-]\s+", "", head).replace("**", "")
+            if (head.count("**") % 2 or inline.count("*") % 2 or len(re.findall(r"(?<!\w)_|_(?!\w)", inline)) % 2
+                    or head.count("`") % 2 or head.count("[") != head.count("]")):
+                continue
             if len(head.split()) >= 2:
                 return m.end()
         return None

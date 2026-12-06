@@ -772,14 +772,17 @@ class Dictation:
             self.cut()
             return
         now = time.monotonic()
+        # Not while an earlier stretch is still being transcribed: that guess would show without its words, and it
+        # would hold the one recognizer ahead of them.
         if (length_s >= INTERIM_MIN_S and self.silence_ms < DICTATE_PAUSE_MS and now - self.interim_at >= self.interim_gap
-                and (self.interim is None or self.interim.done())):
+                and (self.interim is None or self.interim.done()) and (self.chain is None or self.chain.done())):
             self.interim_at = now
             self.interim = asyncio.ensure_future(self.guess(np.concatenate(self.stretch), self.stretch_id))
 
     def cut(self) -> None:
         if self.voiced * FRAME_MS < 150:  # a click or a breath, not words
             self.stretch, self.voiced = self.stretch[-PREROLL:], 0
+            self.stretch_id += 1  # and a guess made from it is dropped
             return
         audio = np.concatenate(self.stretch)
         self.stretch, self.voiced, self.silence_ms = [], 0, 0.0
@@ -797,7 +800,7 @@ class Dictation:
         took = time.monotonic() - t
         self.interim_gap = max(INTERIM_MS / 1000, took * 1.5)
         self.interims += 1
-        if stretch_id != self.stretch_id or not (text and has_words(text)):
+        if stretch_id != self.stretch_id or not (text and has_words(text)) or (self.chain and not self.chain.done()):
             return
         settled = " ".join(self.texts)
         await self.send({"t": "partial", "text": f"{settled} {text}".strip(), "stable": len(settled)})
