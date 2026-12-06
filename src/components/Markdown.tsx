@@ -1,10 +1,8 @@
 "use client";
 
-import { createContext, memo, useContext, useMemo } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
 import { marked, type Token } from "marked";
 import type { Source } from "@/lib/types";
 import { CodeBlock } from "./CodeBlock";
@@ -89,13 +87,33 @@ const components: Components = {
   ),
 };
 
-const remarkPlugins = [remarkGfm, [remarkMath, { singleDollarTextMath: true }], remarkCitations] as never[];
-const rehypePlugins = [[rehypeKatex, { throwOnError: false, strict: false }]] as never[];
+interface Plugins {
+  remark: never[];
+  rehype: never[];
+}
+const plainPlugins: Plugins = { remark: [remarkGfm, remarkCitations] as never[], rehype: [] };
+// Math support (KaTeX, src/lib/math.ts) loads the first time a block has a dollar sign in it: it is over a third of
+// the app's JavaScript, and most replies have no math. Math only ever starts with "$", so other blocks parse the same
+// either way.
+let mathPlugins: Plugins | null = null;
+let mathLoad: Promise<unknown> | null = null;
+function loadMath() {
+  mathLoad ??= import("@/lib/math").then((m) => {
+    mathPlugins = { remark: [remarkGfm, m.mathRemark, remarkCitations] as never[], rehype: [m.mathRehype] as never[] };
+  });
+  return mathLoad;
+}
 
 /** One top-level Markdown block. Memoized on its source, so finished blocks never re-parse while a reply streams. */
 const Block = memo(function Block({ raw }: { raw: string }) {
+  const wantsMath = raw.includes("$");
+  const [, setMathReady] = useState(!!mathPlugins);
+  useEffect(() => {
+    if (wantsMath && !mathPlugins) void loadMath().then(() => setMathReady(true));
+  }, [wantsMath]);
+  const p = wantsMath && mathPlugins ? mathPlugins : plainPlugins;
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+    <ReactMarkdown remarkPlugins={p.remark} rehypePlugins={p.rehype} components={components}>
       {raw}
     </ReactMarkdown>
   );
