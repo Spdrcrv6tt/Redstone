@@ -323,7 +323,11 @@ final class ChatStore {
             var lastDraw = ContinuousClock.now
             var ended = false
 
-            for attempt in 0..<6 {
+            // Reconnects back off up to 4 s apart, about 20 s in all; any progress starts the count again, so a long
+            // reply on a patchy connection doesn't run out of tries partway.
+            var attempt = 0
+            while attempt < 8 {
+                let seen = count
                 do {
                     for try await event in stream {
                         if Task.isCancelled { return }
@@ -379,10 +383,14 @@ final class ChatStore {
                         self.live = nil
                         return
                     }
+                    // The turn finished and the server let it go: the saved copy has it.
+                    if (error as? APIError)?.status == 404 { break }
                 }
                 if ended || Task.isCancelled { break }
                 guard let t = turn else { break }
-                try? await Task.sleep(for: .milliseconds(700 * (attempt + 1)))
+                if count > seen { attempt = 0 }
+                try? await Task.sleep(for: .milliseconds(min(700 * (attempt + 1), 4000)))
+                attempt += 1
                 stream = self.api.attachTurn(t, from: count)
             }
 
