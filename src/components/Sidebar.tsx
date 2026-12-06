@@ -65,7 +65,7 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground2,
     ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
   },
-  itemActive: { backgroundColor: "var(--rs-bubble)", color: tokens.colorNeutralForeground1 },
+  itemActive: { backgroundColor: "var(--rs-row-active)", color: tokens.colorNeutralForeground1, fontWeight: tokens.fontWeightSemibold },
   itemButton: {
     flex: "1 1 auto",
     minWidth: 0,
@@ -150,7 +150,7 @@ const ChatRow = memo(function ChatRow({ id, title, active, onOpen, onMore }: Row
   const s = useStyles();
   return (
     <div className={mergeClasses(s.item, "rs-row", active && s.itemActive)}>
-      <button className={s.itemButton} title={title} onClick={() => onOpen(id)}>
+      <button className={s.itemButton} title={title} aria-current={active ? "page" : undefined} onClick={() => onOpen(id)}>
         {title}
       </button>
       <button

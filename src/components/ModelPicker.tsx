@@ -47,6 +47,21 @@ export function shortModelName(name: string): string {
   return size ? `${pretty} ${size[1]}B` : pretty;
 }
 
+/**
+ * The short name, plus whatever sets this model apart from others with the same short name: "Qwen4 35B 64K" beside
+ * "Qwen4 35B", "Qwen3 30B Thinking" beside "Qwen3 30B Instruct". The full name when nothing does.
+ */
+export function distinctModelName(name: string, all: string[]): string {
+  const short = shortModelName(name);
+  const twins = all.filter((n) => n !== name && shortModelName(n) === short);
+  if (!twins.length) return short;
+  const parts = (n: string) => (n.split(":")[1] ?? "").toLowerCase().split(/[-_]/).filter((p) => p && !/^\d+(\.\d+)?b$/.test(p));
+  const extra = (n: string, others: string[]) => parts(n).filter((p) => others.every((o) => !parts(o).includes(p)));
+  const mine = extra(name, twins);
+  if (!mine.length && twins.some((t) => !extra(t, all.filter((n) => n !== t && shortModelName(n) === short)).length)) return name;
+  return [short, ...mine.map((p) => (/\d/.test(p) ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1)))].join(" ");
+}
+
 export function ModelPicker({ inHeader = false }: { inHeader?: boolean }) {
   const models = useChat((s) => s.models);
   const loaded = useChat((s) => s.loadedModels);
@@ -54,6 +69,13 @@ export function ModelPicker({ inHeader = false }: { inHeader?: boolean }) {
   const refresh = useChat((s) => s.refreshModels);
   const setModel = useChat((s) => s.setModel);
   const current = useCurrentModel();
+  const label = current
+    ? inHeader
+      ? distinctModelName(current.name, models.map((m) => m.name))
+      : current.name
+    : error
+      ? "Ollama unavailable"
+      : "Loading models";
 
   return (
     <Menu
@@ -71,7 +93,7 @@ export function ModelPicker({ inHeader = false }: { inHeader?: boolean }) {
           className={inHeader ? "picker-button header-pill" : "picker-button"}
           title={current?.name}
         >
-          {current ? (inHeader ? shortModelName(current.name) : current.name) : error ? "Ollama unavailable" : "Loading models"}
+          <span className="picker-label">{label}</span>
         </Button>
       </MenuTrigger>
       <MenuPopover className="model-menu">

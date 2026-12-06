@@ -257,7 +257,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
                   <Menu positioning="above-start">
                     <MenuTrigger disableButtonEnhancement>
                       <Tooltip content="Attach files or a folder" relationship="label">
-                        <Button className="composer-plus" appearance="subtle" shape="circular" icon={<AddRegular />} aria-label="Add files" />
+                        <Button className="composer-plus" appearance="subtle" shape="circular" icon={<AddRegular />} aria-label="Attach files or a folder" />
                       </Tooltip>
                     </MenuTrigger>
                     <MenuPopover>

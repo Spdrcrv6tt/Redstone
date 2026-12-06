@@ -49,7 +49,7 @@ const useStyles = makeStyles({
     ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
     ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}` },
   },
-  itemActive: { backgroundColor: "var(--rs-bubble)", color: tokens.colorNeutralForeground1 },
+  itemActive: { backgroundColor: "var(--rs-row-active)", color: tokens.colorNeutralForeground1 },
   line: { display: "flex", alignItems: "center", gap: tokens.spacingHorizontalS, minWidth: 0 },
   title: { flex: "1 1 auto", minWidth: 0, fontSize: tokens.fontSizeBase300, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   sub: { display: "flex", gap: tokens.spacingHorizontalS, fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3, minWidth: 0 },

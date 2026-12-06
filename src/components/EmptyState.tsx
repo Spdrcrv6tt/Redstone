@@ -6,6 +6,10 @@ import { useSettings } from "@/lib/settings";
 import { useUi } from "@/lib/ui";
 import { Composer } from "./Composer";
 
+type SearchMode = ReturnType<typeof useSettings.getState>["searchMode"];
+/** The search setting the "Search the web" chip replaced, to put back when it's turned off (off stays off). */
+let searchBefore: SearchMode = "auto";
+
 /**
  * A new chat, as the iPhone app shows it: the mark and "Hi John" in the flame gradient, set left like a page's
  * first line, quick starts that switch on a real mode, and the composer. Ember dots glow behind it.
@@ -40,8 +44,15 @@ export function EmptyState() {
             <button
               className="start-chip"
               aria-pressed={searchMode === "always"}
-              title={searchMode === "always" ? "Every message searches the web. Click to let the model decide." : "Search the web for every message"}
-              onClick={() => update({ searchMode: searchMode === "always" ? "auto" : "always" })}
+              title={searchMode === "always" ? "Every message searches the web. Click to go back to your usual setting." : "Search the web for every message"}
+              onClick={() => {
+                if (searchMode === "always") {
+                  update({ searchMode: searchBefore === "always" ? "auto" : searchBefore });
+                } else {
+                  searchBefore = searchMode;
+                  update({ searchMode: "always" });
+                }
+              }}
             >
               <GlobeRegular />
               Search the web
