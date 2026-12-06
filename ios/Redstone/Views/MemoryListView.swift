@@ -32,7 +32,11 @@ struct MemoryListView: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
+                                // The whole row stays tappable; plain style keeps the text from taking the app's red tint.
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             .swipeActions {
                                 Button("Delete", role: .destructive) { run { try await api.deleteMemory(m.id) } }
                             }
