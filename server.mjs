@@ -7,7 +7,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, renameSync, statSync, watch } from "node:fs";
+import { createWriteStream, existsSync, readdirSync, renameSync, statSync, watch } from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -16,6 +16,8 @@ import next from "next";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
+// Loopback only: cloudflared, the deploy checks and the evals all come in on 127.0.0.1. REDSTONE_HOST overrides it.
+const host = process.env.REDSTONE_HOST?.trim() || "127.0.0.1";
 const dataDir = process.env.REDSTONE_DATA_DIR?.trim() || "D:\\OLLAMA_HOST\\redstone-data";
 const LIVE_PATH = "/api/voice/live";
 // The mic button's dictation: audio in, text out, no reply (see voice/PROTOCOL.md).
@@ -103,14 +105,33 @@ function stopWorker() {
   killWorker();
 }
 
-// Editing the worker's code restarts it (no service restart, so no admin step).
+// Editing the worker's code restarts it (no service restart, so no admin step). Only a real edit counts: Windows also
+// reports a plain read of a file as a change when it updates the file's last-access time (at most once an hour), and
+// on Dec 6 a grep and a copy over voice/ restarted the worker three times, cutting off any Live call in progress.
+const voiceDir = path.join(dir, "voice");
+const stampOf = (file) => {
+  try {
+    const s = statSync(path.join(voiceDir, file));
+    return `${s.size}:${s.mtimeMs}`;
+  } catch {
+    return "gone";
+  }
+};
+const stamps = new Map();
+const touched = new Set();
 let reloadTimer;
 try {
-  watch(path.join(dir, "voice"), (_event, file) => {
+  for (const f of readdirSync(voiceDir)) if (f.endsWith(".py")) stamps.set(f, stampOf(f));
+  watch(voiceDir, (_event, file) => {
     if (!file || !String(file).endsWith(".py")) return;
+    touched.add(String(file));
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => {
-      console.log(`[voice] ${file} changed; restarting the worker`);
+      const changed = [...touched].filter((f) => stamps.get(f) !== stampOf(f));
+      touched.clear();
+      if (!changed.length) return;
+      for (const f of changed) stamps.set(f, stampOf(f));
+      console.log(`[voice] ${changed.join(", ")} changed; restarting the worker`);
       restarts = -1;
       killWorker();
     }, 1500);
@@ -208,7 +229,7 @@ const server = createServer((req, res) => {
 server.on("upgrade", (req, socket, head) => {
   upgrade(req, socket, head).catch(() => socket.destroy());
 });
-server.listen(port, () => {
-  console.log(`Redstone on :${port}`);
+server.listen(port, host, () => {
+  console.log(`Redstone on ${host}:${port}`);
   startWorker();
 });

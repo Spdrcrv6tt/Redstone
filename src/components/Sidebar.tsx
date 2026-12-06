@@ -37,6 +37,7 @@ import {
 } from "@fluentui/react-icons";
 import { useChat } from "@/lib/chat";
 import { useUi } from "@/lib/ui";
+import { useSwipeDrawer } from "@/lib/swipe";
 import { api } from "@/lib/api";
 import { useMediaQuery } from "@/lib/hooks";
 import type { ConversationMeta, Message } from "@/lib/types";
@@ -175,6 +176,7 @@ export function Sidebar() {
   const setSidebar = useUi((u) => u.setSidebar);
   const setSettings = useUi((u) => u.setSettings);
   const narrow = useMediaQuery("(max-width: 899px)");
+  useSwipeDrawer(narrow, sidebarOpen, setSidebar);
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<ConversationMeta | null>(null);
   const [renameValue, setRenameValue] = useState("");
