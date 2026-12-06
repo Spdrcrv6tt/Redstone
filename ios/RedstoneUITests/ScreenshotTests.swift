@@ -254,6 +254,71 @@ final class ScreenshotTests: XCTestCase {
     }
 }
 
+/// The + menu's pickers and the drawer swipe, checked on their own so a failure here never cuts the tour short.
+final class AttachAndSwipeTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = true
+        app = XCUIApplication()
+        app.launchArguments = ["-demo"]
+        app.launch()
+    }
+
+    private func snap(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// The system pickers run in their own process; the springboard sees their windows.
+    private func dismissPicker() {
+        for label in ["Cancel", "Close", "Done"] where app.buttons[label].exists {
+            app.buttons[label].tap()
+            sleep(1)
+            return
+        }
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+    }
+
+    func testAddMenuOpensPickers() {
+        XCTAssertTrue(app.textFields["Message"].waitForExistence(timeout: 10))
+        sleep(1)
+        let add = app.buttons["Add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+
+        add.tap()
+        let photos = app.buttons["Photos"]
+        XCTAssertTrue(photos.waitForExistence(timeout: 3), "the + menu lists Photos")
+        photos.tap()
+        sleep(3)
+        snap("A1-photos-picker")
+        dismissPicker()
+
+        add.tap()
+        let files = app.buttons["Files and code"]
+        XCTAssertTrue(files.waitForExistence(timeout: 3), "the + menu lists Files and code")
+        files.tap()
+        sleep(3)
+        snap("A2-files-picker")
+        dismissPicker()
+        snap("A3-after-pickers")
+    }
+
+    func testSwipeOpensDrawer() {
+        XCTAssertTrue(app.textFields["Message"].waitForExistence(timeout: 10))
+        sleep(1)
+        // From the middle of the screen, not the edge.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.47)))
+        sleep(1)
+        snap("A4-swipe-open")
+        XCTAssertTrue(app.buttons["New chat"].firstMatch.waitForExistence(timeout: 3), "a swipe from mid-screen opens the chat list")
+    }
+}
+
 private extension XCUIElement {
     /// Replaces the field's text (selecting all first).
     func clearAndType(_ text: String) {
