@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import dynamic from "next/dynamic";
 import { Button, MessageBar, MessageBarActions, MessageBarBody, Spinner, Tooltip, makeStyles, tokens, mergeClasses } from "@fluentui/react-components";
 import { CodeRegular, ComposeRegular, DismissRegular, PanelLeftExpandRegular } from "@fluentui/react-icons";
 import { useChat } from "@/lib/chat";
@@ -8,9 +9,11 @@ import { useUi } from "@/lib/ui";
 import { Sidebar } from "./Sidebar";
 import { Thread } from "./Thread";
 import { Composer } from "./Composer";
-import { CodePanel } from "./CodePanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { EmptyState } from "./EmptyState";
+
+// The code panel carries the whole CodeMirror editor; it loads when the panel first opens, not with the page.
+const CodePanel = dynamic(() => import("./CodePanel").then((m) => m.CodePanel), { ssr: false });
 
 const useStyles = makeStyles({
   shell: {

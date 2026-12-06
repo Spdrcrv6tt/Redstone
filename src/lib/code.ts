@@ -1,9 +1,5 @@
 "use client";
 
-import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
-import { classHighlighter, highlightCode } from "@lezer/highlight";
-import type { Parser } from "@lezer/common";
 import { marked } from "marked";
 import type { Message } from "./types";
 
@@ -50,45 +46,6 @@ export function languageLabel(lang: string, path?: string): string {
   if (lang) return lang.length <= 4 ? lang.toUpperCase() : lang[0].toUpperCase() + lang.slice(1);
   if (path) return path.split(".").pop()?.toUpperCase() ?? "Text";
   return "Text";
-}
-
-const parserCache = new Map<string, Promise<Parser | null>>();
-
-/** Load the Lezer parser for a language (or a file name) once, lazily. */
-export function loadParser(lang: string, path?: string): Promise<Parser | null> {
-  const key = `${lang}|${path ?? ""}`;
-  let hit = parserCache.get(key);
-  if (!hit) {
-    const desc =
-      (lang && LanguageDescription.matchLanguageName(languages, lang, true)) ||
-      (path ? LanguageDescription.matchFilename(languages, path) : null);
-    hit = desc ? desc.load().then((s) => s.language.parser).catch(() => null) : Promise.resolve(null);
-    parserCache.set(key, hit);
-  }
-  return hit;
-}
-
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-/** Highlight to HTML lines using the same tok-* classes as the code panel editor. */
-export function highlightLines(code: string, parser: Parser | null): string[] {
-  if (!parser) return code.split("\n").map(escapeHtml);
-  const lines: string[] = [];
-  let line = "";
-  highlightCode(
-    code,
-    parser.parse(code),
-    classHighlighter,
-    (text, classes) => {
-      line += classes ? `<span class="${classes}">${escapeHtml(text)}</span>` : escapeHtml(text);
-    },
-    () => {
-      lines.push(line);
-      line = "";
-    }
-  );
-  lines.push(line);
-  return lines;
 }
 
 export interface CodeFile {

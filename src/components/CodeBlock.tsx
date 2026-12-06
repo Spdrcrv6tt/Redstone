@@ -10,7 +10,7 @@ import {
   OpenRegular,
   TextWrapRegular,
 } from "@fluentui/react-icons";
-import { downloadCode, highlightLines, isPreviewable, languageLabel, loadParser, parseFence } from "@/lib/code";
+import { downloadCode, isPreviewable, languageLabel, parseFence } from "@/lib/code";
 import { useUi } from "@/lib/ui";
 
 const COLLAPSE_AT = 30;
@@ -39,7 +39,8 @@ export const CodeBlock = memo(function CodeBlock({ code, info, streaming, messag
       return;
     }
     let live = true;
-    void loadParser(lang, path).then((parser) => {
+    void import("@/lib/highlight").then(async ({ loadParser, highlightLines }) => {
+      const parser = await loadParser(lang, path);
       if (live) setLines(highlightLines(code, parser));
     });
     return () => {
