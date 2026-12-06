@@ -7,9 +7,11 @@ import path from "path";
  * re-read when its modified time changes.
  */
 const cache = new Map<string, { mtime: number; text: string }>();
+// A test server can read a draft of these files from elsewhere (REDSTONE_CONFIG_DIR); the live site reads config/.
+const configDir = () => process.env.REDSTONE_CONFIG_DIR?.trim() || path.join(/*turbopackIgnore: true*/ process.cwd(), "config");
 
 function configText(name: string, fallback: string): string {
-  const file = path.join(/*turbopackIgnore: true*/ process.cwd(), "config", name);
+  const file = path.join(/*turbopackIgnore: true*/ configDir(), name);
   try {
     const mtime = statSync(/*turbopackIgnore: true*/ file).mtimeMs;
     const hit = cache.get(name);

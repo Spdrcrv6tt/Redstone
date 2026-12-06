@@ -353,6 +353,13 @@ final class ChatStore {
                                     self.live?.message = m
                                     self.live?.events = count
                                 }
+                                // The reply's text is final: show it now rather than at the turn's end, which can
+                                // wait on the server's memory check. (A turn with images shows as it goes already.)
+                                if case .done = event, !m.content.isEmpty, (m.images ?? []).isEmpty {
+                                    self.live?.message = m
+                                    self.replyComplete = true
+                                    self.beginReveal()
+                                }
                             }
                         }
                         if ended { break }
