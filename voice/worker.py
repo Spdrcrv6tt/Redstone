@@ -1,4 +1,4 @@
-"""Redstone Live voice worker: one WebSocket per Live session. See PROTOCOL.md.
+"""Redstone voice worker: one WebSocket per Live session (/live) or mic-button dictation (/dictate). See PROTOCOL.md.
 
 The Next server authenticates the phone and proxies the socket here (127.0.0.1 only). Turn checks,
 transcript clean-up and replies go back to the Next server as the user, so they run on the chat model
@@ -693,7 +693,166 @@ class Reply:
                 await self.done_speaking()
 
 
+# ---- the mic button: dictation ----
+DICTATE_PAUSE_MS = 350  # a pause this long closes a stretch of speech, which is transcribed while they go on
+DICTATE_MIN_S = 1.0  # shorter stretches wait for the next pause: the recognizer does better with more context
+DICTATE_MAX_STRETCH_S = 15  # a stretch with no pause in it is cut here anyway
+MAX_DICTATION_S = 600
+
+
+class Dictation:
+    """One recording from the mic button: audio in, text out, no reply. Each stretch of speech is transcribed
+    at the next pause while they keep talking (sent back as `partial`), so the text is nearly done when they
+    stop; then the chat model cleans it up with the conversation as context (`final`). See PROTOCOL.md."""
+
+    def __init__(self, ws: ServerConnection, auth: str, eng: Engines, http: aiohttp.ClientSession) -> None:
+        self.ws, self.auth, self.eng, self.http = ws, auth, eng, http
+        self.vad = Vad()
+        self.conversation: str | None = None
+        self.settings: dict = {}
+        self.leftover = np.zeros(0, dtype=np.float32)
+        self.stretch: list[np.ndarray] = []  # frames since the last cut
+        self.voiced = 0  # voiced frames in the stretch
+        self.silence_ms = 0.0
+        self.frames = 0
+        self.texts: list[str] = []
+        self.chain: asyncio.Task | None = None  # transcriptions run one after another, in order
+        self.asr_ms = 0.0
+
+    async def send(self, msg: dict) -> None:
+        try:
+            await self.ws.send(json.dumps(msg))
+        except ConnectionClosed:
+            pass
+
+    def hello(self, msg: dict) -> None:
+        conv = msg.get("conversationId")
+        self.conversation = conv if isinstance(conv, str) and re.fullmatch(r"[\w-]{8,64}", conv) else None
+        self.settings = msg.get("settings") if isinstance(msg.get("settings"), dict) else {}
+
+    def on_audio(self, data: bytes) -> None:
+        if not self.settings or self.frames * FRAME_MS / 1000 > MAX_DICTATION_S:
+            return
+        x = np.frombuffer(data[: len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+        buf = np.concatenate([self.leftover, x])
+        n = len(buf) // FRAME
+        for i in range(n):
+            self.on_frame(buf[i * FRAME : (i + 1) * FRAME])
+        self.leftover = buf[n * FRAME :]
+
+    def on_frame(self, f: np.ndarray) -> None:
+        self.frames += 1
+        p = self.vad(f)
+        self.stretch.append(f)
+        if p >= SPEECH_P:
+            self.voiced += 1
+            self.silence_ms = 0.0
+        else:
+            self.silence_ms += FRAME_MS
+        if not self.voiced:
+            del self.stretch[:-PREROLL]  # only silence so far: keep a short lead-in
+            return
+        length_s = len(self.stretch) * FRAME_MS / 1000
+        if (self.silence_ms >= DICTATE_PAUSE_MS and length_s >= DICTATE_MIN_S) or length_s >= DICTATE_MAX_STRETCH_S:
+            self.cut()
+
+    def cut(self) -> None:
+        if self.voiced * FRAME_MS < 150:  # a click or a breath, not words
+            self.stretch, self.voiced = self.stretch[-PREROLL:], 0
+            return
+        audio = np.concatenate(self.stretch)
+        self.stretch, self.voiced, self.silence_ms = [], 0, 0.0
+        self.chain = asyncio.ensure_future(self.transcribe(audio, self.chain))
+
+    async def transcribe(self, audio: np.ndarray, before: asyncio.Task | None) -> None:
+        if before:
+            await before
+        t = time.monotonic()
+        try:
+            text = (await asyncio.get_running_loop().run_in_executor(ASR_POOL, self.eng.asr, audio)).strip()
+        except Exception as e:
+            log("dictation: asr failed:", e)
+            return
+        self.asr_ms += 1000 * (time.monotonic() - t)
+        if text and has_words(text):
+            self.texts.append(text)
+            await self.send({"t": "partial", "text": " ".join(self.texts)})
+
+    async def finish(self) -> None:
+        """They tapped stop: transcribe what's left, clean it up, send `final`."""
+        stopped = time.monotonic()
+        if self.voiced:
+            self.cut()
+        if self.chain:
+            await self.chain
+        heard = " ".join(self.texts).strip()
+        text = heard
+        if heard:
+            try:
+                payload = {"action": "dictate", "conversationId": self.conversation, "settings": self.settings, "heard": heard}
+                async with self.http.post(f"{API}/api/voice", json=payload, headers={"Authorization": self.auth}, timeout=aiohttp.ClientTimeout(total=60)) as r:
+                    data = await r.json(content_type=None)
+                    if r.status != 200:
+                        raise RuntimeError(data.get("error", f"HTTP {r.status}"))
+                    text = data["text"]
+            except Exception as e:
+                log("dictation: clean-up failed, sending what was heard:", e)
+        log(
+            f"dictation: {self.frames * FRAME_MS / 1000:.1f}s of audio, {len(self.texts)} stretches, asr {self.asr_ms:.0f}ms, "
+            f"stop to text {1000 * (time.monotonic() - stopped):.0f}ms"
+        )
+        await self.send({"t": "final", "text": text, "raw": heard})
+
+
+async def warm_model(http: aiohttp.ClientSession, model: str | None) -> None:
+    if not model:
+        return
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("OLLAMA_API_KEY"):
+        headers["Authorization"] = f"Bearer {os.environ['OLLAMA_API_KEY']}"
+    try:
+        async with http.post(f"{OLLAMA}/api/generate", json={"model": model, "keep_alive": "30m"}, headers=headers, timeout=aiohttp.ClientTimeout(total=120)) as r:
+            await r.read()
+    except Exception as e:
+        log("dictation: warm-up failed:", e)
+
+
+async def dictate(ws: ServerConnection, eng: Engines, http: aiohttp.ClientSession) -> None:
+    d = Dictation(ws, ws.request.headers.get("Authorization", ""), eng, http)
+    try:
+        async for message in ws:
+            if isinstance(message, bytes):
+                d.on_audio(message)
+                continue
+            try:
+                msg = json.loads(message)
+            except json.JSONDecodeError:
+                continue
+            t = msg.get("t")
+            if t == "hello":
+                d.hello(msg)
+                await d.send({"t": "ready"})
+                # Load the chat model while they talk, so the clean-up at the end doesn't wait for it.
+                asyncio.ensure_future(warm_model(http, d.settings.get("model")))
+            elif t == "stop":
+                await d.finish()
+                break
+            elif t == "cancel":
+                break
+    except ConnectionClosed:
+        pass
+    finally:
+        if d.chain and not d.chain.done():
+            d.chain.cancel()
+    try:
+        await ws.close()
+    except Exception:
+        pass
+
+
 async def handle(ws: ServerConnection, eng: Engines, http: aiohttp.ClientSession) -> None:
+    if ws.request.path.startswith("/dictate"):
+        return await dictate(ws, eng, http)
     auth = ws.request.headers.get("Authorization", "")
     s = Session(ws, auth, eng, http)
     log("session open")
