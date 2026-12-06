@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   Button,
   Dialog,
@@ -207,9 +207,25 @@ export function Sidebar() {
     },
     [open, narrow, setSidebar]
   );
+  // A click on the "..." of the row whose menu is open closes it. The menu's own outside-click close can land first
+  // (on touch it fires on touchstart), so a close of that row's menu a moment ago counts too.
+  const lastClose = useRef({ id: "", at: 0 });
+  const closeMenu = useCallback(() => {
+    setMenu((m) => {
+      if (m) lastClose.current = { id: m.meta.id, at: Date.now() };
+      return null;
+    });
+  }, []);
   const onMore = useCallback((id: string, target: HTMLElement) => {
+    if (lastClose.current.id === id && Date.now() - lastClose.current.at < 400) return;
     const meta = useChat.getState().metas.find((m) => m.id === id);
-    if (meta) setMenu({ meta, target });
+    setMenu((m) => {
+      if (m?.meta.id === id) {
+        lastClose.current = { id, at: Date.now() };
+        return null;
+      }
+      return meta ? { meta, target } : m;
+    });
   }, []);
 
   const exportChat = async (meta: ConversationMeta) => {
@@ -273,7 +289,7 @@ export function Sidebar() {
         </DrawerBody>
         <Menu
           open={!!menu}
-          onOpenChange={(_, d) => !d.open && setMenu(null)}
+          onOpenChange={(_, d) => !d.open && closeMenu()}
           positioning={{ target: menu?.target, position: "below", align: "end" }}
         >
           <MenuPopover>

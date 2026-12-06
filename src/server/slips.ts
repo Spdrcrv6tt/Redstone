@@ -16,12 +16,34 @@ const SLIP = new RegExp(`[A-Za-z][${CJK}]|[${CJK}][A-Za-z]`);
 
 export const hasCjk = (s: string) => HAS_CJK.test(s);
 
-/** Where the first slip in `s` starts: the start of the space-delimited word it's in, or -1. */
-export function findSlip(s: string): number {
-  const m = SLIP.exec(s);
-  if (!m) return -1;
-  const ws = Math.max(s.lastIndexOf(" ", m.index), s.lastIndexOf("\n", m.index), s.lastIndexOf("\t", m.index));
-  return ws + 1;
+const ASIAN_LANGUAGE = /\b(?:chinese|mandarin|cantonese|japanese|korean|kanji|hanzi|hiragana|katakana|hangul|pinyin|romaji|translat\w*)\b/i;
+
+/** True when a user's message may want Chinese, Japanese or Korean in the reply: it has some, or names the language. */
+export const mayWantCjk = (s: string) => HAS_CJK.test(s) || ASIAN_LANGUAGE.test(s);
+
+/** True when index `i` of `text` is inside code: a ``` fenced block, or `inline code` on its line. */
+export function inCode(text: string, i: number): boolean {
+  const before = text.slice(0, i);
+  if ((before.match(/^[ \t]*```/gm)?.length ?? 0) % 2 === 1) return true;
+  const line = before.slice(before.lastIndexOf("\n") + 1).replace(/```/g, "");
+  return (line.match(/`/g)?.length ?? 0) % 2 === 1;
+}
+
+/**
+ * Where the first slip in `s` starts: the start of the space-delimited word it's in, or -1. Matches where `skip`
+ * says true don't count (CJK in code is meant: `// 获取data`, `"你好world"`).
+ */
+export function findSlip(s: string, skip?: (i: number) => boolean): number {
+  const re = new RegExp(SLIP.source, "g");
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    if (skip?.(m.index)) {
+      re.lastIndex = m.index + 1;
+      continue;
+    }
+    const ws = Math.max(s.lastIndexOf(" ", m.index), s.lastIndexOf("\n", m.index), s.lastIndexOf("\t", m.index));
+    return ws + 1;
+  }
+  return -1;
 }
 
 /** The text from a slip (at 0) to the end of its sentence or line. */
@@ -36,10 +58,11 @@ export function slipFragment(s: string): string {
 
 export class SlipGuard {
   private pending = "";
+  private all = "";
   private holding = false;
   private readonly on: boolean;
 
-  /** Off when the user writes Chinese, Japanese or Korean themselves. */
+  /** Off when the user may want Chinese, Japanese or Korean (mayWantCjk). */
   constructor(on: boolean) {
     this.on = on;
   }
@@ -48,8 +71,10 @@ export class SlipGuard {
   push(d: string): string {
     if (!this.on) return d;
     this.pending += d;
+    this.all += d;
     if (this.holding) return "";
-    const at = findSlip(this.pending);
+    const offset = this.all.length - this.pending.length;
+    const at = findSlip(this.pending, (i) => inCode(this.all, offset + i));
     let cut: number;
     if (at >= 0) {
       this.holding = true;
@@ -113,12 +138,17 @@ export function checkMend(fragment: string, answer: string): string | null {
  * Mends every slip in `held` (text from a slip to the reply's end): each fragment goes to `ask`, and its answer
  * replaces the fragment if checkMend accepts it. At most three asks; anything unmended stays as written.
  */
-export async function mendSlips(held: string, ask: (fragment: string) => Promise<string>): Promise<{ text: string; mended: string[] }> {
+export async function mendSlips(
+  held: string,
+  ask: (fragment: string) => Promise<string>,
+  skip?: (i: number) => boolean,
+): Promise<{ text: string; mended: string[] }> {
   let out = "";
   let rest = held;
   const mended: string[] = [];
   for (let n = 0; rest; n++) {
-    const at = findSlip(rest);
+    const offset = held.length - rest.length;
+    const at = findSlip(rest, skip && ((i) => skip(offset + i)));
     if (at < 0 || n >= 3) {
       out += rest;
       break;
