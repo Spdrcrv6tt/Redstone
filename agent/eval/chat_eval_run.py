@@ -40,7 +40,10 @@ def run_turn(base, token, prompt, settings, timeout):
     conversation = str(uuid.uuid4())
     body = {"action": "send", "content": prompt, "settings": settings}
     started = time.time()
-    tools, reply, errors = [], None, []
+    tools, reply, errors, memory = [], None, [], []
+    first_token = first_answer = None
+    thinking_chars = 0
+    stats, steps = {}, []
     with request("POST", f"{base}/api/conversations/{conversation}/turns", body, {"Authorization": f"Bearer {token}"}, timeout=timeout) as r:
         for raw in r:
             line = raw.decode("utf-8").strip()
@@ -48,8 +51,20 @@ def run_turn(base, token, prompt, settings, timeout):
                 continue
             ev = json.loads(line)
             t = ev.get("t")
-            if t == "tool_start":
+            if t in ("thinking", "content") and first_token is None:
+                first_token = time.time() - started
+            if t == "thinking":
+                thinking_chars += len(ev.get("d") or "")
+            elif t == "content" and first_answer is None:
+                first_answer = time.time() - started
+            elif t == "tool_start":
                 tools.append(ev.get("name"))
+            elif t == "tool_end" and ev.get("memory"):
+                memory.append(ev["memory"])
+            elif t == "done":
+                stats = ev.get("stats") or {}
+            elif t == "debug":
+                steps = (ev.get("data") or {}).get("steps") or []
             elif t == "error":
                 errors.append(ev.get("message"))
             elif t == "turn_end":
@@ -57,9 +72,25 @@ def run_turn(base, token, prompt, settings, timeout):
                 reply = (ev.get("message") or {}).get("content") or ""
                 break
     row = {"conversation": conversation, "reply": reply or "", "tool_calls": tools, "seconds": round(time.time() - started, 1)}
+    # Speed, as the apps see it: first streamed token (thinking or answer), first answer token, and Ollama's own
+    # counts for the reply. The memory check after the reply (debug step -1) is timed on its own.
+    row["timing"] = {
+        "first_token_s": round(first_token, 2) if first_token is not None else None,
+        "first_answer_s": round(first_answer, 2) if first_answer is not None else None,
+        "thinking_chars": thinking_chars,
+        "memory_check_ms": next((s.get("ms") for s in steps if s.get("step") == -1), None),
+        **{k: stats.get(k) for k in ("promptTokens", "outputTokens", "tokensPerSecond", "firstTokenMs", "totalMs", "doneReason")},
+    }
+    if memory:
+        row["memory"] = memory
     if errors:
         row["error"] = "; ".join(e for e in errors if e)
     return row
+
+
+def clear_memory(base, token):
+    with request("DELETE", f"{base}/api/memory", None, {"Authorization": f"Bearer {token}"}) as r:
+        r.read()
 
 
 def main():
@@ -73,6 +104,8 @@ def main():
     ap.add_argument("--only", default="", help="comma-separated item ids")
     ap.add_argument("--out", default=str(HERE / "results.jsonl"))
     ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--memory", choices=["on", "off"], default="on",
+                    help="saved memory, on by default as in the apps; cleared before every turn so no question sees another's saves")
     args = ap.parse_args()
 
     prompts = [json.loads(l) for l in subprocess.run([sys.executable, "-X", "utf8", str(HERE / "chat_eval.py"), "prompts"],
@@ -109,18 +142,25 @@ def main():
                     # Off in both: an image job would unload the chat model in the middle of the eval.
                     "imageTool": False,
                     "pythonTool": cond == "tools",
+                    "memory": args.memory == "on",
+                    # Adds the step timings (and the memory check's) to the stream; changes nothing else.
+                    "debug": True,
                 }
                 try:
+                    if args.memory == "on":
+                        clear_memory(args.base, token)
                     row = run_turn(args.base, token, p["prompt"], settings, args.timeout)
                 except urllib.error.HTTPError as e:
                     if e.code == 401:
                         token = login(args.base, args.user, password)
+                        if args.memory == "on":
+                            clear_memory(args.base, token)
                         row = run_turn(args.base, token, p["prompt"], settings, args.timeout)
                     else:
                         row = {"conversation": None, "reply": "", "tool_calls": [], "seconds": 0, "error": f"HTTP {e.code}"}
                 except Exception as e:  # keep going; the row records what happened
                     row = {"conversation": None, "reply": "", "tool_calls": [], "seconds": 0, "error": str(e)}
-                record = {"id": p["id"], "condition": cond, "run": run, "think": args.think, **row}
+                record = {"id": p["id"], "condition": cond, "run": run, "think": args.think, "memory_setting": args.memory, **row}
                 with out.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(record, ensure_ascii=False) + "\n")
                 n += 1
