@@ -98,6 +98,8 @@ body {
   line-height: 1.65;
   color: var(--colorNeutralForeground1);
   overflow-wrap: anywhere;
+  /* No paragraph ends on one short word alone on its line. */
+  text-wrap: pretty;
   min-width: 0;
 }
 .md > :first-child > :first-child,
