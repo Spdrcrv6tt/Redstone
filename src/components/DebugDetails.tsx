@@ -31,7 +31,7 @@ export function DebugDetails({ info }: { info: DebugInfo }) {
             </dd>
             <dt>Steps</dt>
             <dd>
-              {info.steps.map((st) => `${st.step + 1}: ${(st.ms / 1000).toFixed(1)} s${st.toolCalls.length ? ` -> ${st.toolCalls.join(", ")}` : ""}`).join("; ")}
+              {info.steps.map((st) => `${st.step < 0 ? "memory check" : st.step + 1}: ${(st.ms / 1000).toFixed(1)} s${st.toolCalls.length ? ` -> ${st.toolCalls.join(", ")}` : st.note ? ` (${st.note})` : ""}`).join("; ")}
             </dd>
           </dl>
           <pre className="debug-prompt">{info.systemPrompt}</pre>

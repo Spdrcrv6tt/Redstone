@@ -1,6 +1,6 @@
 "use client";
 
-import type { Attachment, ConversationMeta, Message, ModelInfo } from "./types";
+import type { Attachment, ConversationMeta, MemoryEntry, Message, ModelInfo } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -43,6 +43,11 @@ export const api = {
     call<{ attachment: Attachment }>("/api/attachments", { method: "POST", body: JSON.stringify(a) }),
   settings: () => call<{ settings: Record<string, unknown> }>("/api/settings"),
   saveSettings: (s: Record<string, unknown>) => call<{ settings: Record<string, unknown> }>("/api/settings", { method: "PUT", body: JSON.stringify(s) }),
+  memories: () => call<{ memories: MemoryEntry[]; limit: number }>("/api/memory"),
+  addMemory: (text: string) => call<{ memories: MemoryEntry[] }>("/api/memory", { method: "POST", body: JSON.stringify({ text }) }),
+  editMemory: (id: number, text: string) => call<{ memories: MemoryEntry[] }>(`/api/memory/${id}`, { method: "PATCH", body: JSON.stringify({ text }) }),
+  deleteMemory: (id: number) => call<{ memories: MemoryEntry[] }>(`/api/memory/${id}`, { method: "DELETE" }),
+  clearMemories: () => call<{ memories: MemoryEntry[] }>("/api/memory", { method: "DELETE" }),
   import: (conversations: unknown[]) => call<{ imported: number }>("/api/import", { method: "POST", body: JSON.stringify({ conversations }) }),
 };
 

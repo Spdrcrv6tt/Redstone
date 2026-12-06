@@ -15,6 +15,7 @@ const KEYS: (keyof SharedSettings)[] = [
   "searchMode",
   "imageTool",
   "pythonTool",
+  "memory",
   "imageQuality",
   "imageAspect",
 ];

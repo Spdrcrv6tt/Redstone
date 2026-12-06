@@ -197,6 +197,35 @@ final class ScreenshotTests: XCTestCase {
             }
         }
 
+        // Memory: the "Saved to memory" line in a reply, then Settings > Saved memories.
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            let memoryChat = app.buttons["Quick vegetarian dinner"]
+            if memoryChat.waitForExistence(timeout: 3) {
+                memoryChat.tap()
+                sleep(1)
+                snap("22-memory-saved")
+            }
+            if app.buttons["Chats"].waitForExistence(timeout: 5) {
+                app.buttons["Chats"].tap()
+                let settingsButton = app.buttons["Settings"].firstMatch
+                if settingsButton.waitForExistence(timeout: 3) {
+                    settingsButton.tap()
+                    let saved = app.buttons["Saved memories"].firstMatch
+                    for _ in 0..<4 where !(saved.exists && saved.isHittable) { app.swipeUp() }
+                    if saved.waitForExistence(timeout: 3) {
+                        saved.tap()
+                        sleep(1)
+                        snap("23-memory-list")
+                        app.navigationBars.buttons.firstMatch.tap()
+                    }
+                    let done = app.buttons["Done"].firstMatch
+                    if done.waitForExistence(timeout: 3) { done.tap() }
+                    sleep(1)
+                }
+            }
+        }
+
         // Live, from a new chat: the composer's glass morphs into mute, the wave and end.
         // Opt-in (TEST_RUNNER_TOUR_LIVE=1 xcodebuild test ...): it asks for the microphone and speech
         // recognition, and on a Mac the run then lingered after the tests passed, so CI leaves it out.

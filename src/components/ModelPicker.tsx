@@ -13,7 +13,7 @@ import {
   MenuTrigger,
   Tooltip,
 } from "@fluentui/react-components";
-import { ArrowClockwiseRegular, BrainCircuitRegular, ChevronDownRegular, CodeRegular, GlobeRegular, ImageSparkleRegular } from "@fluentui/react-icons";
+import { ArrowClockwiseRegular, BrainCircuitRegular, ChevronDownRegular, CodeRegular, GlobeRegular, ImageSparkleRegular, PersonNoteRegular } from "@fluentui/react-icons";
 import { useChat, useCurrentModel } from "@/lib/chat";
 import { useSettings } from "@/lib/settings";
 import type { ModelInfo, SearchMode, ThinkLevel } from "@/lib/types";
@@ -132,6 +132,7 @@ export function ToolsPicker() {
   const searchMode = useSettings((s) => s.searchMode);
   const imageTool = useSettings((s) => s.imageTool);
   const pythonTool = useSettings((s) => s.pythonTool !== false);
+  const memory = useSettings((s) => s.memory !== false);
   const update = useSettings((s) => s.update);
   const canTools = !!model?.capabilities.includes("tools");
 
@@ -169,6 +170,9 @@ export function ToolsPicker() {
           </MenuItem>
           <MenuItem disabled={!canTools} icon={<CodeRegular />} onClick={() => update({ pythonTool: !pythonTool })} secondaryContent={pythonTool ? "on" : "off"}>
             Let the model run Python
+          </MenuItem>
+          <MenuItem disabled={!canTools} icon={<PersonNoteRegular />} onClick={() => update({ memory: !memory })} secondaryContent={memory ? "on" : "off"}>
+            Memory across chats
           </MenuItem>
         </MenuList>
       </MenuPopover>

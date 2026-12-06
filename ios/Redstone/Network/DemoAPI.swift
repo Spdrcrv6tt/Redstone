@@ -68,6 +68,13 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                                           run: PythonRun(stdout: "13 27 13/27\n", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 140))],
                         stats: TurnStats(promptTokens: 2210, tokensPerSecond: 96, firstTokenMs: 640, contextLength: 131072)),
             ]),
+            ("c5", "Quick vegetarian dinner", [
+                Message(id: "m9", role: "user", content: "I'm vegetarian. What's a high-protein dinner I can make in 20 minutes?", createdAt: now - 14_400_000),
+                Message(id: "m10", role: "assistant", content: "Make a chickpea and spinach curry with paneer. Fry an onion with garlic, ginger and curry paste, add a drained can of chickpeas, a can of tomatoes and cubed paneer, simmer ten minutes, then stir in two handfuls of spinach. It comes to about 35 g of protein a serving.", createdAt: now - 14_390_000, model: "qwen4:35b-a3b-64k",
+                        tools: [ToolEvent(id: "r1", name: "remember", label: "John is vegetarian.", status: "done",
+                                          memory: MemoryChange(action: "saved", id: 4, text: "John is vegetarian."))],
+                        stats: TurnStats(promptTokens: 3120, tokensPerSecond: 124, firstTokenMs: 580, contextLength: 131072)),
+            ]),
             ("c3", "Lighthouse at dusk", [
                 Message(id: "m5", role: "user", content: "A red brick lighthouse on a rocky coast at dusk, 35mm photo", createdAt: now - 86_400_000),
                 Message(id: "m6", role: "assistant", content: "", createdAt: now - 86_390_000, model: "Z-Image",
@@ -101,6 +108,28 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
     func deleteConversation(_ id: String) async throws { lock.withLock { _ = store.removeValue(forKey: id) } }
     func settings() async throws -> SharedSettings { SharedSettings(displayName: "John", defaultModel: "qwen4:35b-a3b-64k", searchMode: "auto", imageTool: true) }
     func saveSettings(_ s: SharedSettings) async throws {}
+
+    private var memoryList: [MemoryEntry] = [
+        MemoryEntry(id: 1, text: "John prefers short answers unless he asks for detail.", createdAt: 1_796_400_000_000, updatedAt: 1_796_400_000_000, source: "model"),
+        MemoryEntry(id: 2, text: "John writes TypeScript for the web and Swift for iOS.", createdAt: 1_796_450_000_000, updatedAt: 1_796_450_000_000, source: "model"),
+        MemoryEntry(id: 3, text: "John prefers metric units.", createdAt: 1_796_500_000_000, updatedAt: 1_796_500_000_000, source: "user"),
+    ]
+    func memories() async throws -> [MemoryEntry] { lock.withLock { memoryList } }
+    func addMemory(_ text: String) async throws -> [MemoryEntry] {
+        lock.withLock {
+            let now = Date().timeIntervalSince1970 * 1000
+            memoryList.append(MemoryEntry(id: (memoryList.map(\.id).max() ?? 0) + 1, text: text, createdAt: now, updatedAt: now, source: "user"))
+            return memoryList
+        }
+    }
+    func editMemory(_ id: Int, text: String) async throws -> [MemoryEntry] {
+        lock.withLock {
+            if let i = memoryList.firstIndex(where: { $0.id == id }) { memoryList[i].text = text }
+            return memoryList
+        }
+    }
+    func deleteMemory(_ id: Int) async throws -> [MemoryEntry] { lock.withLock { memoryList.removeAll { $0.id == id }; return memoryList } }
+    func clearMemories() async throws -> [MemoryEntry] { lock.withLock { memoryList = []; return memoryList } }
 
     func upload(name: String, mimeType: String, kind: String, path: String?, data: String) async throws -> Attachment {
         Attachment(id: UUID().uuidString, name: name, mimeType: mimeType, size: data.count, kind: kind, path: path)

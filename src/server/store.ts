@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "fs";
 import { readFile, rm, writeFile } from "fs/promises";
 import path from "path";
-import type { Attachment, ConversationMeta, Message } from "@/lib/types";
+import type { Attachment, ConversationMeta, MemoryChange, MemoryEntry, Message } from "@/lib/types";
 
 /**
  * Server-side history (SQLite, built into Node 22). The web app and the iOS app read and write the
@@ -22,6 +22,7 @@ export interface SharedSettings {
   searchMode: string;
   imageTool: boolean;
   pythonTool: boolean;
+  memory: boolean;
   imageQuality: string;
   imageAspect: string;
 }
@@ -59,7 +60,19 @@ function open(): DatabaseSync {
       created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS memories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      text TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'model',
+      conversation_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
+  // Each conversation keeps the memory list it started with (see memorySnapshot).
+  const cols = db.prepare(`PRAGMA table_info(conversations)`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === "memory")) db.exec(`ALTER TABLE conversations ADD COLUMN memory TEXT`);
   return db;
 }
 
@@ -209,4 +222,124 @@ export function saveSettings(patch: Partial<SharedSettings>): Partial<SharedSett
   const next = { ...getSettings(), ...patch };
   db().prepare(`INSERT OR REPLACE INTO settings (id, body) VALUES (1, ?)`).run(JSON.stringify(next));
   return next;
+}
+
+/* ---------- Saved memory ---------- */
+
+export const MEMORY_LIMIT = 200;
+export const MEMORY_TEXT_MAX = 500;
+
+interface MemoryRow {
+  id: number;
+  text: string;
+  source: string;
+  created_at: number;
+  updated_at: number;
+}
+
+const toMemory = (r: MemoryRow): MemoryEntry => ({
+  id: r.id,
+  text: r.text,
+  source: r.source === "user" ? "user" : "model",
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export function listMemories(): MemoryEntry[] {
+  return (db().prepare(`SELECT * FROM memories ORDER BY id`).all() as unknown as MemoryRow[]).map(toMemory);
+}
+
+export function getMemory(id: number): MemoryEntry | null {
+  const r = db().prepare(`SELECT * FROM memories WHERE id = ?`).get(id) as unknown as MemoryRow | undefined;
+  return r ? toMemory(r) : null;
+}
+
+const words = (t: string) => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean));
+
+/** An entry that says the same thing: same words, or nearly all of them shared. */
+function findDuplicate(text: string, skipId?: number): MemoryEntry | null {
+  const a = words(text);
+  for (const m of listMemories()) {
+    if (m.id === skipId) continue;
+    const b = words(m.text);
+    let shared = 0;
+    for (const w of a) if (b.has(w)) shared++;
+    const union = a.size + b.size - shared;
+    if (union && shared / union >= 0.85) return m;
+  }
+  return null;
+}
+
+export class MemoryError extends Error {}
+
+function cleanText(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t) throw new MemoryError("The memory is empty.");
+  if (t.length > MEMORY_TEXT_MAX) throw new MemoryError(`Keep a memory under ${MEMORY_TEXT_MAX} characters; split it or shorten it.`);
+  return t;
+}
+
+export function addMemory(text: string, source: "model" | "user", conversationId?: string | null): MemoryChange {
+  const t = cleanText(text);
+  const dup = findDuplicate(t);
+  if (dup) return { action: "duplicate", id: dup.id, text: dup.text };
+  const count = (db().prepare(`SELECT COUNT(*) AS n FROM memories`).get() as { n: number }).n;
+  if (count >= MEMORY_LIMIT) throw new MemoryError(`Memory is full (${MEMORY_LIMIT} entries). The user can clear some in Settings.`);
+  const now = Date.now();
+  const r = db()
+    .prepare(`INSERT INTO memories (text, source, conversation_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
+    .run(t, source, conversationId ?? null, now, now);
+  return { action: "saved", id: Number(r.lastInsertRowid), text: t };
+}
+
+export function updateMemory(id: number, text: string): MemoryChange | null {
+  if (!getMemory(id)) return null;
+  const t = cleanText(text);
+  db().prepare(`UPDATE memories SET text = ?, updated_at = ? WHERE id = ?`).run(t, Date.now(), id);
+  return { action: "updated", id, text: t };
+}
+
+export function deleteMemory(id: number): MemoryChange | null {
+  const m = getMemory(id);
+  if (!m) return null;
+  db().prepare(`DELETE FROM memories WHERE id = ?`).run(id);
+  return { action: "forgot", id, text: m.text };
+}
+
+export function clearMemories(): number {
+  return Number(db().prepare(`DELETE FROM memories`).run().changes);
+}
+
+function memoryVersion(): number {
+  const r = db().prepare(`SELECT value FROM kv WHERE key = 'memory_version'`).get() as { value: string } | undefined;
+  return r ? Number(r.value) : 0;
+}
+
+/** Called after the user changes memory in Settings, so open chats pick the change up on their next message. */
+export function bumpMemoryVersion(): void {
+  db().prepare(`INSERT OR REPLACE INTO kv (key, value) VALUES ('memory_version', ?)`).run(String(memoryVersion() + 1));
+}
+
+/**
+ * The memory list a conversation's system prompt shows. It is taken once, when the conversation first
+ * needs it, and kept: a memory the model saves mid-chat would otherwise change the system prompt and make
+ * Ollama re-read the whole conversation. The model still sees its own saves, because earlier memory tool
+ * calls are replayed in the history. Edits made in Settings bump a version and refresh every snapshot.
+ */
+export function memorySnapshot(conversationId: string | null): MemoryEntry[] {
+  if (!conversationId) return listMemories();
+  const row = db().prepare(`SELECT memory FROM conversations WHERE id = ?`).get(conversationId) as { memory: string | null } | undefined;
+  if (!row) return listMemories();
+  const v = memoryVersion();
+  if (row.memory) {
+    try {
+      const snap = JSON.parse(row.memory) as { v: number; entries: MemoryEntry[] };
+      if (snap.v === v) return snap.entries;
+    } catch {
+      /* rebuild below */
+    }
+  }
+  const entries = listMemories();
+  db().prepare(`UPDATE conversations SET memory = ? WHERE id = ?`).run(JSON.stringify({ v, entries }), conversationId);
+  return entries;
 }

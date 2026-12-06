@@ -9,9 +9,11 @@ import {
   ErrorCircleRegular,
   GlobeSearchRegular,
   ImageSearchRegular,
+  PersonNoteRegular,
 } from "@fluentui/react-icons";
 import type { ToolEvent } from "@/lib/types";
 import { hostOf } from "@/lib/sources";
+import { useUi } from "@/lib/ui";
 
 const VERB: Record<string, [string, string]> = {
   web_search: ["Searching the web for", "Searched the web for"],
@@ -117,10 +119,40 @@ const PythonRow = memo(function PythonRow({ tool }: { tool: ToolEvent }) {
   );
 });
 
+const MEMORY_TOOLS = new Set(["remember", "update_memory", "forget"]);
+
+const MEMORY_RUNNING: Record<string, string> = { remember: "Saving to memory", update_memory: "Updating memory", forget: "Forgetting" };
+const MEMORY_DONE = { saved: "Saved to memory", duplicate: "Already in memory", updated: "Updated memory", forgot: "Forgot" } as const;
+
+/** remember, update_memory, forget: one line with what changed; it opens Settings, where memory is managed. */
+const MemoryRow = memo(function MemoryRow({ tool }: { tool: ToolEvent }) {
+  const openSettings = useUi((u) => u.setSettings);
+  const text = tool.memory?.text ?? tool.label;
+  const verb =
+    tool.status === "running"
+      ? MEMORY_RUNNING[tool.name] ?? "Updating memory"
+      : tool.status === "error"
+        ? "Couldn't update memory"
+        : MEMORY_DONE[tool.memory?.action ?? "saved"];
+  return (
+    <div className="tool">
+      <button className="tool-head" onClick={() => openSettings(true)} title="Manage memory in Settings">
+        {tool.status === "running" ? <Spinner size="extra-tiny" /> : tool.status === "error" ? <ErrorCircleRegular className="tool-err" /> : <PersonNoteRegular />}
+        <span className="tool-text mem-text">
+          {verb} {text && tool.status !== "error" && <span className="tool-label">“{text}”</span>}
+        </span>
+        {tool.status === "error" && <span className="tool-count tool-err">{tool.error}</span>}
+      </button>
+    </div>
+  );
+});
+
 export function ToolActivity({ tools }: { tools: ToolEvent[] }) {
   return (
     <div className="tools">
-      {tools.map((t) => (t.name === "run_python" ? <PythonRow key={t.id} tool={t} /> : <ToolRow key={t.id} tool={t} />))}
+      {tools.map((t) =>
+        t.name === "run_python" ? <PythonRow key={t.id} tool={t} /> : MEMORY_TOOLS.has(t.name) ? <MemoryRow key={t.id} tool={t} /> : <ToolRow key={t.id} tool={t} />
+      )}
     </div>
   );
 }

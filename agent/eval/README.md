@@ -4,6 +4,7 @@
 |---|---|---|
 | `chat_eval.py` | Redstone chat's accuracy with and without `run_python`: 20 questions with answer keys checked by script (code tracing, arithmetic, probability, logic, honesty, a control), and the grader. | `python -X utf8 chat_eval.py selftest`, `... prompts`, `... grade results.jsonl` (`-X utf8` on Windows: the prompts contain `×`, `−`, `²`) |
 | `chat_eval_run.py` | Sends `chat_eval.py`'s prompts through the real chat turn endpoint (`POST /api/conversations/<id>/turns`, a fresh conversation per turn), in two conditions (`baseline`: run_python off, `tools`: on), and writes `results.jsonl`. Resumes where it stopped. | See below. |
+| `memory_eval.py` | Saved memory in chat: 46 scenarios, each from a known memory list, graded on the list afterwards. Does the model save facts asked for outright, mentioned in passing or shared in a follow-up; save nothing from trivia, one-off tasks, translations or secrets; update, forget and avoid duplicates; and use memories without dragging in unrelated ones. Also flags "noted" talk with no save, and saves that only the server's follow-up check caught. | Against a test server (below; it clears memory before every scenario): `python -X utf8 memory_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 2 --out memory.jsonl`, then `... grade memory.jsonl` |
 | `code_suite.py` | Redstone Code (the agent host): 22 tasks in fresh copies of `code_suite_templates/`, each checked by script (bug fixes, a server with tests, refactors, CAD, a PDF, refusing secrets, web search...). | Against a test agent host; see its docstring. Rounds go to `runs/`. |
 
 ## Running the chat eval without touching the real chat list
@@ -24,3 +25,14 @@ python -X utf8 chat_eval.py grade results.jsonl
 Both conditions use the same settings apart from `pythonTool`: think level as given (chat's default for
 `qwen4:35b-a3b-64k` is the model's own, `high`), web search `auto`, image generation off (an image job would
 unload the chat model mid-eval).
+
+## Memory eval results (Dec 5, 2026, qwen4:35b-a3b-64k, think high, 2 runs each)
+
+| Version | Saves (asked, in passing, follow-ups) | No false saves | Update, forget, dedupe, use | Total |
+|---|---|---|---|---|
+| Rules in the system prompt only | 41/46 | 22/22 | 18/18 | 82/88 (before the 2 same-chat scenarios) |
+| Rules plus the follow-up check after the reply | 45/46 | 22/22 | 24/24 | 91/92 |
+
+The follow-up check is one short call (no thinking, memory tools only) after any reply where nothing was saved and
+the user's message talks about themselves ("I", "my", "we"...), or the reply claims it noted something. It takes
+0.3 to 1 s and caught 4 to 6 saves per round that the model skipped while answering; it added no false saves.

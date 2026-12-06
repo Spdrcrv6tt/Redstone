@@ -465,6 +465,10 @@ body {
 .tool-err {
   color: var(--colorPaletteRedForeground1);
 }
+/* A saved memory is short; show all of it rather than an ellipsis. */
+.tool-text.mem-text {
+  white-space: normal;
+}
 /* run_python: the script and its output under the tool row. */
 .py-badge {
   flex: 0 0 auto;

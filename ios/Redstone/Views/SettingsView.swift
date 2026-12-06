@@ -61,6 +61,15 @@ struct SettingsView: View {
                     Toggle("Let the model run Python", isOn: Binding(get: { settings.pythonTool }, set: { settings.shared.pythonTool = $0 }))
                 }
 
+                Section {
+                    Toggle("Remember things across chats", isOn: Binding(get: { settings.memory }, set: { settings.shared.memory = $0 }))
+                    NavigationLink("Saved memories") { MemoryListView(api: chat.api) }
+                } header: {
+                    Text("Memory")
+                } footer: {
+                    Text("The model saves lasting facts and preferences you share, and every new chat starts with them.")
+                }
+
                 Section("App") {
                     Toggle("Haptics", isOn: $settings.haptics)
                     Picker("Read-aloud voice", selection: Binding(get: { settings.voiceIdentifier ?? "" }, set: { settings.voiceIdentifier = $0.isEmpty ? nil : $0 })) {

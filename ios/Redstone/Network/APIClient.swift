@@ -30,6 +30,12 @@ protocol RedstoneAPI: AnyObject, Sendable {
     func deleteConversation(_ id: String) async throws
     func settings() async throws -> SharedSettings
     func saveSettings(_ s: SharedSettings) async throws
+    /// Saved memory. Every call answers with the whole list as it now stands.
+    func memories() async throws -> [MemoryEntry]
+    func addMemory(_ text: String) async throws -> [MemoryEntry]
+    func editMemory(_ id: Int, text: String) async throws -> [MemoryEntry]
+    func deleteMemory(_ id: Int) async throws -> [MemoryEntry]
+    func clearMemories() async throws -> [MemoryEntry]
     func upload(name: String, mimeType: String, kind: String, path: String?, data: String) async throws -> Attachment
     func startTurn(conversationId: String, body: TurnBody) -> AsyncThrowingStream<TurnEvent, Error>
     func attachTurn(_ id: String, from: Int) -> AsyncThrowingStream<TurnEvent, Error>
@@ -141,6 +147,31 @@ final class LiveAPI: RedstoneAPI, @unchecked Sendable {
 
     func saveSettings(_ s: SharedSettings) async throws {
         _ = try await send(request("api/settings", method: "PUT", body: try encoder.encode(s)))
+    }
+
+    private struct MemoryList: Decodable { var memories: [MemoryEntry] }
+    private struct MemoryText: Encodable { var text: String }
+
+    func memories() async throws -> [MemoryEntry] {
+        try decoder.decode(MemoryList.self, from: try await send(request("api/memory"))).memories
+    }
+
+    func addMemory(_ text: String) async throws -> [MemoryEntry] {
+        let body = try encoder.encode(MemoryText(text: text))
+        return try decoder.decode(MemoryList.self, from: try await send(request("api/memory", method: "POST", body: body))).memories
+    }
+
+    func editMemory(_ id: Int, text: String) async throws -> [MemoryEntry] {
+        let body = try encoder.encode(MemoryText(text: text))
+        return try decoder.decode(MemoryList.self, from: try await send(request("api/memory/\(id)", method: "PATCH", body: body))).memories
+    }
+
+    func deleteMemory(_ id: Int) async throws -> [MemoryEntry] {
+        try decoder.decode(MemoryList.self, from: try await send(request("api/memory/\(id)", method: "DELETE"))).memories
+    }
+
+    func clearMemories() async throws -> [MemoryEntry] {
+        try decoder.decode(MemoryList.self, from: try await send(request("api/memory", method: "DELETE"))).memories
     }
 
     func upload(name: String, mimeType: String, kind: String, path: String?, data: String) async throws -> Attachment {

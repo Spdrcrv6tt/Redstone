@@ -64,6 +64,25 @@ export interface ToolEvent {
   /** run_python: the script, and what it printed once it ran. */
   code?: string;
   run?: PythonRun;
+  /** remember, update_memory, forget: what changed in saved memory. */
+  memory?: MemoryChange;
+}
+
+/** One saved memory: a short fact about the user that every new chat is given. */
+export interface MemoryEntry {
+  id: number;
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+  /** "model" when the assistant saved it, "user" when it was added in Settings. */
+  source: "model" | "user";
+}
+
+/** A memory tool call's effect, kept on the reply so it shows (and is replayed to the model in later turns). */
+export interface MemoryChange {
+  action: "saved" | "updated" | "forgot" | "duplicate";
+  id: number;
+  text: string;
 }
 
 /** One run_python result from the sandbox (stdout and stderr are each cut to 8 KB). */
@@ -138,9 +157,12 @@ export interface ConversationMeta {
 
 /** Wire format sent to /api/chat. */
 export interface ChatRequestMessage {
-  role: Role;
+  role: Role | "tool";
   content: string;
   images?: string[];
+  /** Replayed memory tool calls from earlier replies (assistant), and their results (tool). */
+  tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
+  tool_name?: string;
 }
 
 export interface ChatRequest {
@@ -158,6 +180,12 @@ export interface ChatRequest {
   debug?: boolean;
   /** Live voice: replies are spoken aloud. */
   spoken?: boolean;
+  /** Saved memory: on unless a client turns it off. */
+  memory?: boolean;
+  /** The memories this conversation sees (its snapshot), filled in by the server. */
+  memories?: MemoryEntry[];
+  /** Where memories saved in this reply came from. */
+  conversationId?: string;
 }
 
 /** NDJSON events streamed from /api/chat. */
@@ -177,6 +205,8 @@ export type ChatEvent =
       images?: SearchImageResult[];
       /** run_python: what the sandbox gave back. */
       run?: PythonRun;
+      /** Memory tools: what changed. */
+      memory?: MemoryChange;
     }
   | { t: "image_job"; id: string; spec: ImageJobSpec }
   | { t: "done"; stats: TurnStats }
@@ -192,7 +222,8 @@ export interface DebugInfo {
   messageCount: number;
   trimmedMessages: number;
   estimatedPromptTokens: number;
-  steps: { step: number; toolCalls: string[]; ms: number }[];
+  /** Step -1 is the memory follow-up check after the reply; `note` is what it answered when it called nothing. */
+  steps: { step: number; toolCalls: string[]; ms: number; note?: string }[];
 }
 
 /** NDJSON events streamed from /api/images. */
@@ -215,6 +246,8 @@ export interface TurnSettings {
   displayName?: string;
   debug?: boolean;
   spoken?: boolean;
+  /** Saved memory (read and write); on unless turned off. */
+  memory?: boolean;
 }
 
 export type TurnAction =

@@ -27,6 +27,7 @@ import { useSettings, type ThemeChoice } from "@/lib/settings";
 import { useUi } from "@/lib/ui";
 import { api } from "@/lib/api";
 import { download } from "./Sidebar";
+import { MemorySettings } from "./MemorySettings";
 
 const useStyles = makeStyles({
   surface: { maxWidth: "640px", width: "calc(100vw - 32px)" },
@@ -151,6 +152,13 @@ export function SettingsDialog() {
                     onChange={(_, d) => settings.update({ systemPrompt: d.value })}
                   />
                 </Field>
+              </section>
+
+              <Divider />
+
+              <section className={s.section}>
+                <h3 className={s.heading}>Memory</h3>
+                {open && <MemorySettings />}
               </section>
 
               <Divider />

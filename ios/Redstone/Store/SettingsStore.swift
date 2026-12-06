@@ -62,6 +62,7 @@ final class SettingsStore {
         if let v = remote.searchMode { s.searchMode = v }
         if let v = remote.imageTool { s.imageTool = v }
         if let v = remote.pythonTool { s.pythonTool = v }
+        if let v = remote.memory { s.memory = v }
         if let v = remote.imageQuality { s.imageQuality = v }
         if let v = remote.imageAspect { s.imageAspect = v }
         return s
@@ -86,6 +87,7 @@ final class SettingsStore {
     var searchMode: String { shared.searchMode ?? "auto" }
     var imageTool: Bool { shared.imageTool ?? true }
     var pythonTool: Bool { shared.pythonTool ?? true }
+    var memory: Bool { shared.memory ?? true }
     var imageQuality: String { shared.imageQuality ?? "photo" }
     var imageAspect: String { shared.imageAspect ?? "square" }
 
@@ -107,6 +109,7 @@ final class SettingsStore {
             searchMode: searchMode,
             imageTool: imageTool,
             pythonTool: pythonTool,
+            memory: memory,
             temperature: shared.temperature,
             numCtx: shared.numCtx,
             systemPrompt: shared.systemPrompt,

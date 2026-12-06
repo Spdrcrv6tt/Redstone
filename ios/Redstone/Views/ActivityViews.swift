@@ -76,8 +76,9 @@ struct ToolActivityView: View {
     var openURL: (URL) -> Void
     @State private var open = false
 
-    private var webTools: [ToolEvent] { tools.filter { $0.name != "run_python" } }
+    private var webTools: [ToolEvent] { tools.filter { $0.name != "run_python" && !$0.isMemory } }
     private var pythonRuns: [ToolEvent] { tools.filter { $0.name == "run_python" } }
+    private var memoryChanges: [ToolEvent] { tools.filter(\.isMemory) }
     private var running: Bool { webTools.contains { $0.status == "running" } }
 
     private var summary: String {
@@ -92,6 +93,7 @@ struct ToolActivityView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !webTools.isEmpty { webFold }
             ForEach(pythonRuns) { PythonRunView(tool: $0) }
+            ForEach(memoryChanges) { MemoryChangeView(tool: $0) }
         }
     }
 

@@ -31,9 +31,12 @@ async function withPrefix(conversationId: string | null, settings: TurnSettings,
   const model = await getModel(settings.model);
   if (!model) throw new Error(`The model "${settings.model}" isn't installed in Ollama.`);
   const history = conversationId ? store.getMessages(conversationId) : [];
-  const messages = await toRequestMessages(history, model.capabilities.includes("vision"));
+  const memoryOn = settings.memory !== false;
+  const messages = await toRequestMessages(history, model.capabilities.includes("vision"), memoryOn);
   messages.push({ role: "user", content: heard });
-  const req = { ...settings, spoken: true, messages };
+  // The same memory snapshot as the reply, so the check and the reply share Ollama's cached prefix.
+  const memories = memoryOn ? store.memorySnapshot(conversationId) : undefined;
+  const req = { ...settings, spoken: true, messages, memories };
   const tools = toolsFor(req, model);
   const p = preparePrompt(req, model, tools, null);
   return {

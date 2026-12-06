@@ -3,6 +3,7 @@ import { spokenVoice, voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
 import { formatRun, runPython } from "./runner";
+import * as store from "./store";
 import { imageSearch, readPage, webSearch } from "./web";
 import type {
   ChatEvent,
@@ -10,6 +11,8 @@ import type {
   DebugInfo,
   ImageAspect,
   ImageQuality,
+  MemoryChange,
+  MemoryEntry,
   ModelInfo,
   Source,
   ThinkLevel,
@@ -101,7 +104,69 @@ const TOOL_DEFS = {
       },
     },
   },
+  remember: {
+    type: "function",
+    function: {
+      name: "remember",
+      description:
+        "Save a lasting fact about the user, or a standing instruction from them, so every future chat knows it. Call it in the same reply, before you answer, as soon as the user shares one. One fact per call; call it again for each further fact.",
+      parameters: {
+        type: "object",
+        properties: {
+          text: {
+            type: "string",
+            description: "The fact as one short third-person sentence, using the user's name if you know it, e.g. \"Sam prefers metric units.\"",
+          },
+        },
+        required: ["text"],
+      },
+    },
+  },
+  update_memory: {
+    type: "function",
+    function: {
+      name: "update_memory",
+      description: "Rewrite a saved memory when that fact has changed or the user corrects it, instead of saving a second, conflicting one.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "The memory's id from the list, like m12." },
+          text: { type: "string", description: "The whole corrected memory, one short third-person sentence." },
+        },
+        required: ["id", "text"],
+      },
+    },
+  },
+  forget: {
+    type: "function",
+    function: {
+      name: "forget",
+      description: "Delete a saved memory when the user asks you to forget it, or it is no longer true and nothing replaces it.",
+      parameters: {
+        type: "object",
+        properties: { id: { type: "string", description: "The memory's id from the list, like m12." } },
+        required: ["id"],
+      },
+    },
+  },
 } as const;
+
+export const MEMORY_TOOLS = ["remember", "update_memory", "forget"] as const;
+const isMemoryTool = (name: string) => (MEMORY_TOOLS as readonly string[]).includes(name);
+
+/** A reply that says it saved, noted or will remember something. */
+const CLAIMS_MEMORY =
+  /\b(saved (it |that |this )?(to|in) (your |my )?memory|added (it |that |this )?to (your |my )?memory|i'?ll remember|i will remember|i'?ve (noted|saved|made a note)|noted\b|i'?ll keep (that|this|it) in mind|making a note)/i;
+
+/** The user's message talks about themselves; if nothing was saved, it gets a second look. */
+const ABOUT_SELF = /\b(i|me|my|mine|myself|we|our|ours|us)\b/i;
+
+const MEMORY_CHECK_CLAIMED =
+  "[Memory check, not from the user] Your reply says you saved, noted or will remember something, but you didn't call remember, so nothing was saved. If the user shared a lasting fact or preference, call remember for it now (or update_memory or forget). If there's nothing to save, reply with just OK.";
+
+/** The user's message is quoted in the check, so the model judges that message and not the check itself. */
+const memoryCheck = (userText: string) =>
+  `[Memory check, not from the user] The user's last message was:\n"""\n${userText.length > 2000 ? `${userText.slice(0, 2000)}...` : userText}\n"""\nDoes it tell you something about them that will still matter a month from now (who they are, their work or school, where they live, family, pets, tools, projects, goals, tastes, or how they want answers) that isn't saved yet? If so, call remember for each such fact now, or update_memory if it changes a saved one. One-off plans, moods, questions, other people's details, secrets, and text they asked you to translate or edit don't count. If there's nothing to save, reply with just OK.`;
 
 export type ToolName = keyof typeof TOOL_DEFS;
 
@@ -140,6 +205,7 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
         "If the result disagrees with your reasoning, figure out why before answering; usually the tool is right. Don't use it for conversation, opinions, or facts you'd have to look up."
       );
   }
+  if (tools.includes("remember")) lines.push("", memoryPrompt(req.memories ?? [], req.displayName?.trim() || "The user"));
   if (preSearch?.length) {
     lines.push("", "Web results for the user's latest message (cite them as [n]):", formatSources(preSearch, 0));
   }
@@ -148,6 +214,53 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
   }
   if (req.systemPrompt?.trim()) lines.push("", "Instructions from the user's settings:", req.systemPrompt.trim());
   return lines.filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
+}
+
+/**
+ * How the model keeps memory. Models seldom save on their own, so the triggers are spelled out as concrete
+ * cases (most from ChatGPT's own memory rules), with the one rule that catches the rest: never say "noted"
+ * without saving. agent/eval/memory_eval.py measures how often it saves when it should and when it shouldn't.
+ */
+export const memoryRules = (name: string) => `Memory:
+You have a memory that carries over between chats: the saved memories listed at the end of this section. Every new chat starts with them. You can't see earlier chats themselves, only this list.
+
+Call remember in the same reply, before you answer, whenever the user's message:
+- asks you to remember, note, save or keep something in mind, or says how you should work "from now on", "going forward", "always" or "never". Always save these, even small ones.
+- tells you a lasting fact about themselves: their name, job, school, company or role, where they live, family and pets, their computer, tools, languages or stack, a project they're working on, a goal, a skill, or something they like or dislike.
+- corrects you, or says how they want answers (shorter, more detail, a format, units, tone, language).
+Lasting means it will still be true and useful a month from now. A fact mentioned in passing inside a bigger request counts: save it, then do what they asked. Check every message for these, not just the first one: people often share them in a follow-up, while adding context or answering your question.
+
+Don't save: one-off tasks and what they're doing today, the questions they ask, general knowledge, anything already in the list, details from text they gave you to translate, edit or summarize, and passwords, keys, card or account numbers (tell them memory isn't the place for secrets). Health, money, relationships, politics and religion: only when they ask you to remember it, or it clearly shapes future answers (an allergy, a diet).
+
+Writing a memory: one fact per call, one short third-person sentence, specific, with the user's name if you know it. Write the fact as it stands now, not its history. "${name} prefers metric units." "${name} runs a small bakery in Austin and builds its website in Next.js."
+When a new fact changes a saved one (they moved, switched jobs, changed their mind), call update_memory on that id instead of saving another. When they ask you to forget something, call forget on its id and save nothing in its place unless they ask.
+Only the remember tool saves anything; writing that you saved or noted something does nothing. So never say you've noted or will remember something ("got it", "noted", "I'll keep that in mind") unless you called remember in that same reply. After calling it, don't mention it; the app shows the user what was saved. Just answer.
+Before you answer, check the list for anything that changes the answer (a diet, a place, their tools, units, how they like answers) and follow it from your first word. Use what you remember without making a show of it ("as I recall"). Leave out memories that have nothing to do with the question. Memories marked "added by the user" are in their own words, so "I" there means the user.`;
+
+function memoryPrompt(memories: MemoryEntry[], name: string): string {
+  const fmt = (t: number) => new Date(t).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  const list = memories.length ? memories.map((m) => `m${m.id} (${m.source === "user" ? "added by the user, " : ""}${fmt(m.createdAt)}): ${m.text}`).join("\n") : "(none yet)";
+  return `${memoryRules(name)}\n\nSaved memories:\n${list}`;
+}
+
+/** What a memory tool call tells the model; also used when the call is replayed in later turns. */
+export function memoryResult(c: MemoryChange): string {
+  switch (c.action) {
+    case "saved":
+      return `Saved as m${c.id}.`;
+    case "duplicate":
+      return `Already saved as m${c.id}: ${c.text} Nothing changed.`;
+    case "updated":
+      return `Updated m${c.id}.`;
+    case "forgot":
+      return `Forgot m${c.id}.`;
+  }
+}
+
+function memoryId(v: unknown): number {
+  const n = Number(String(v ?? "").replace(/^\s*m/i, ""));
+  if (!Number.isInteger(n) || n <= 0) throw new Error("Give the memory's id from the list, like m12.");
+  return n;
 }
 
 function formatSources(sources: Source[], offset: number): string {
@@ -199,6 +312,7 @@ export function toolsFor(req: ChatRequest, model: ModelInfo): ToolName[] {
   if (canTools && req.searchMode !== "off") tools.push("web_search", "read_page", "image_search");
   if (canTools && req.pythonTool !== false) tools.push("run_python");
   if (canTools && req.imageTool) tools.push("generate_image");
+  if (canTools && req.memory !== false) tools.push(...MEMORY_TOOLS);
   return tools;
 }
 
@@ -217,6 +331,8 @@ export function preparePrompt(req: ChatRequest, model: ModelInfo, tools: ToolNam
     role: m.role,
     content: m.content,
     ...(m.images?.length && model.capabilities.includes("vision") ? { images: m.images } : {}),
+    ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}),
+    ...(m.tool_name ? { tool_name: m.tool_name } : {}),
   }));
   const fit = fitToContext(system, history, ctx, tools.length * 120);
   const messages: OllamaMessage[] = [{ role: "system", content: system }, ...fit.kept];
@@ -267,6 +383,23 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
   let firstTokenMs: number | undefined;
   let imageJobs = 0;
   let last: { prompt?: number; output?: number; evalNs?: number; reason?: string } = {};
+  let reply = "";
+  let memoryCalled = false;
+  const runCalls = (calls: OllamaToolCall[]) =>
+    Promise.all(
+      calls.map(async (call) => {
+        const name = call.function.name as ToolName;
+        const args = parseArgs(call);
+        const id = `t${++toolSeq}`;
+        try {
+          return { name, content: await runTool(name, args, id, sources, emit, signal, () => ++imageJobs, req.conversationId) };
+        } catch (e) {
+          const message = (e as Error).message;
+          emit({ t: "tool_end", id, ok: false, error: message });
+          return { name, content: `Error: ${message}` };
+        }
+      })
+    );
 
   for (let step = 0; step <= config.maxToolSteps; step++) {
     const stepStart = Date.now();
@@ -301,26 +434,46 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
       }
     }
     debug.steps.push({ step, toolCalls: calls.map((c) => c.function.name), ms: Date.now() - stepStart });
+    reply = content;
     if (!calls.length) break;
+    if (calls.some((c) => isMemoryTool(c.function.name))) memoryCalled = true;
 
     messages.push({ role: "assistant", content, ...(thinking ? { thinking } : {}), tool_calls: calls });
     if (content && !content.endsWith("\n")) emit({ t: "content", d: "\n\n" });
 
-    const results = await Promise.all(
-      calls.map(async (call) => {
-        const name = call.function.name as ToolName;
-        const args = parseArgs(call);
-        const id = `t${++toolSeq}`;
-        try {
-          return { name, content: await runTool(name, args, id, sources, emit, signal, () => ++imageJobs) };
-        } catch (e) {
-          const message = (e as Error).message;
-          emit({ t: "tool_end", id, ok: false, error: message });
-          return { name, content: `Error: ${message}` };
-        }
-      })
-    );
+    const results = await runCalls(calls);
     for (const r of results) messages.push({ role: "tool", tool_name: r.name, content: r.content });
+  }
+
+  // Nothing was saved this turn, but the reply says it noted something, or the user talked about themselves:
+  // one short call (no thinking, only the memory tools, its words dropped) gives the model a second look.
+  // Models answer the question and forget to save; asked on its own, the same model judges it well.
+  // It runs after the reply has streamed, from Ollama's cached prefix, so it costs about a second.
+  const claimed = CLAIMS_MEMORY.test(reply);
+  if (tools.includes("remember") && !memoryCalled && !signal.aborted && reply && (claimed || ABOUT_SELF.test(lastUser?.content ?? ""))) {
+    const stepStart = Date.now();
+    const calls: OllamaToolCall[] = [];
+    let note = "";
+    const body = {
+      model: req.model,
+      messages: [...messages, { role: "assistant", content: reply }, { role: "user", content: claimed ? MEMORY_CHECK_CLAIMED : memoryCheck(lastUser?.content ?? "") }],
+      keep_alive: config.keepAlive,
+      options: { ...options, num_predict: 600 },
+      ...(model.capabilities.includes("thinking") ? { think: false } : {}),
+      tools: toolDefs([...MEMORY_TOOLS]),
+    };
+    try {
+      for await (const chunk of chatStream(body, signal)) {
+        if (chunk.message?.tool_calls?.length) calls.push(...chunk.message.tool_calls);
+        if (chunk.message?.content) note += chunk.message.content;
+      }
+      const memoryCalls = calls.filter((c) => isMemoryTool(c.function.name));
+      if (memoryCalls.length) await runCalls(memoryCalls);
+    } catch (e) {
+      if (signal.aborted) throw e;
+      note = `failed: ${(e as Error).message}`;
+    }
+    debug.steps.push({ step: -1, toolCalls: calls.map((c) => c.function.name), ms: Date.now() - stepStart, note: note.trim().slice(0, 200) });
   }
 
   if (req.debug) emit({ t: "debug", data: debug });
@@ -346,7 +499,8 @@ async function runTool(
   sources: Source[],
   emit: Emit,
   signal: AbortSignal,
-  nextImageJob: () => number
+  nextImageJob: () => number,
+  conversationId?: string
 ): Promise<string> {
   switch (name) {
     case "web_search": {
@@ -409,6 +563,31 @@ async function runTool(
       const negativePrompt = str(args.negative_prompt, 1000) || undefined;
       emit({ t: "image_job", id, spec: { prompt, negativePrompt, aspect, quality } });
       return "Queued. The image will render below your reply in one to two minutes. Tell the user briefly what you asked for.";
+    }
+    case "remember": {
+      const text = str(args.text, 2000);
+      emit({ t: "tool_start", id, name, label: text });
+      const change = store.addMemory(text, "model", conversationId);
+      emit({ t: "tool_end", id, ok: true, memory: change });
+      return memoryResult(change);
+    }
+    case "update_memory": {
+      const text = str(args.text, 2000);
+      emit({ t: "tool_start", id, name, label: text });
+      const mid = memoryId(args.id);
+      const change = store.updateMemory(mid, text);
+      if (!change) throw new Error(`There is no memory m${mid}.`);
+      emit({ t: "tool_end", id, ok: true, memory: change });
+      return memoryResult(change);
+    }
+    case "forget": {
+      const raw = String(args.id ?? "");
+      emit({ t: "tool_start", id, name, label: store.getMemory(Number(raw.replace(/^m/i, "")))?.text ?? raw });
+      const mid = memoryId(args.id);
+      const change = store.deleteMemory(mid);
+      if (!change) throw new Error(`There is no memory m${mid}.`);
+      emit({ t: "tool_end", id, ok: true, memory: change });
+      return memoryResult(change);
     }
   }
 }

@@ -7,7 +7,7 @@ enum TurnEvent: Decodable, Sendable {
     case thinking(String)
     case content(String)
     case toolStart(id: String, name: String, label: String, code: String?)
-    case toolEnd(id: String, ok: Bool, error: String?, sources: [Source]?, offset: Int?, images: [SearchImageResult]?, run: PythonRun?)
+    case toolEnd(id: String, ok: Bool, error: String?, sources: [Source]?, offset: Int?, images: [SearchImageResult]?, run: PythonRun?, memory: MemoryChange? = nil)
     case imageJob(id: String, spec: ImageJobSpec)
     case done(TurnStats)
     case debug(DebugInfo)
@@ -21,7 +21,7 @@ enum TurnEvent: Decodable, Sendable {
     case other
 
     private enum K: String, CodingKey {
-        case t, d, text, turnId, conversation, userMessage, assistant, id, name, label, ok, error, sources, offset, images, spec, code, run
+        case t, d, text, turnId, conversation, userMessage, assistant, id, name, label, ok, error, sources, offset, images, spec, code, run, memory
         case stats, data, message, phase, step, total, url, width, height, seed, seconds
     }
 
@@ -51,7 +51,8 @@ enum TurnEvent: Decodable, Sendable {
                 sources: try c.decodeIfPresent([Source].self, forKey: .sources),
                 offset: try c.decodeIfPresent(Int.self, forKey: .offset),
                 images: try c.decodeIfPresent([SearchImageResult].self, forKey: .images),
-                run: try? c.decodeIfPresent(PythonRun.self, forKey: .run))
+                run: try? c.decodeIfPresent(PythonRun.self, forKey: .run),
+                memory: try? c.decodeIfPresent(MemoryChange.self, forKey: .memory))
         case "image_job": self = .imageJob(id: try c.decode(String.self, forKey: .id), spec: try c.decode(ImageJobSpec.self, forKey: .spec))
         case "done": self = .done(try c.decode(TurnStats.self, forKey: .stats))
         case "debug": self = (try? c.decode(DebugInfo.self, forKey: .data)).map { .debug($0) } ?? .other
@@ -87,7 +88,7 @@ enum TurnReducer {
             m.content += d
         case let .toolStart(id, name, label, code):
             m.tools = (m.tools ?? []) + [ToolEvent(id: id, name: name, label: label, status: "running", code: code)]
-        case let .toolEnd(id, ok, error, sources, offset, images, run):
+        case let .toolEnd(id, ok, error, sources, offset, images, run, memory):
             var tools = m.tools ?? []
             if let i = tools.firstIndex(where: { $0.id == id }) {
                 tools[i].status = ok ? "done" : "error"
@@ -96,8 +97,9 @@ enum TurnReducer {
                 tools[i].offset = offset
                 tools[i].images = images
                 if let run { tools[i].run = run }
+                if let memory { tools[i].memory = memory }
             } else {
-                tools.append(ToolEvent(id: id, name: "tool", label: "", status: ok ? "done" : "error", error: error, sources: sources, offset: offset, images: images, run: run))
+                tools.append(ToolEvent(id: id, name: "tool", label: "", status: ok ? "done" : "error", error: error, sources: sources, offset: offset, images: images, run: run, memory: memory))
             }
             m.tools = tools
         case let .imageJob(id, spec):

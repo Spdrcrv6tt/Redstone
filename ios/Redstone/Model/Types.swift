@@ -111,6 +111,28 @@ struct ToolEvent: Codable, Hashable, Identifiable, Sendable {
     /// run_python: the script, and what it printed once it ran.
     var code: String?
     var run: PythonRun?
+    /// remember, update_memory, forget: what changed in saved memory.
+    var memory: MemoryChange?
+
+    static let memoryTools: Set<String> = ["remember", "update_memory", "forget"]
+    var isMemory: Bool { Self.memoryTools.contains(name) }
+}
+
+/// A memory tool call's effect ("saved", "duplicate", "updated" or "forgot").
+struct MemoryChange: Codable, Hashable, Sendable {
+    var action: String
+    var id: Int
+    var text: String
+}
+
+/// One saved memory: a short fact about the user that every new chat is given.
+struct MemoryEntry: Codable, Hashable, Identifiable, Sendable {
+    var id: Int
+    var text: String
+    var createdAt: Double
+    var updatedAt: Double
+    /// "model" when the assistant saved it, "user" when it was added in Settings.
+    var source: String
 }
 
 /// One run_python result from the sandbox (stdout and stderr are each cut to 8 KB).
@@ -242,6 +264,7 @@ struct SharedSettings: Codable, Hashable, Sendable {
     var searchMode: String?
     var imageTool: Bool?
     var pythonTool: Bool?
+    var memory: Bool?
     var imageQuality: String?
     var imageAspect: String?
 }
@@ -253,6 +276,7 @@ struct TurnSettings: Codable, Sendable {
     var searchMode: String
     var imageTool: Bool
     var pythonTool: Bool = true
+    var memory: Bool = true
     var temperature: Double?
     var numCtx: Int?
     var systemPrompt: String?

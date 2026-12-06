@@ -20,5 +20,6 @@ export function parseSettings(s: Record<string, unknown> | undefined): TurnSetti
     displayName: str(s.displayName, 80) || undefined,
     debug: s.debug === true,
     spoken: s.spoken === true,
+    memory: s.memory !== false,
   };
 }

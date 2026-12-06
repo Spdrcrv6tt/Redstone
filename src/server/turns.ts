@@ -1,11 +1,11 @@
 import "server-only";
 import { randomUUID } from "crypto";
-import { runChat } from "./agent";
+import { memoryResult, runChat } from "./agent";
 import { generateImage } from "./comfy";
 import * as store from "./store";
 import { textAttachmentBlock } from "@/lib/attachments-format";
 import { applyEvent } from "@/lib/reduce";
-import type { ChatRequestMessage, ConversationMeta, ImageJobSpec, Message, TurnEvent, TurnRequest } from "@/lib/types";
+import type { ChatRequestMessage, ConversationMeta, ImageJobSpec, Message, ToolEvent, TurnEvent, TurnRequest } from "@/lib/types";
 
 /**
  * A turn is one assistant reply (plus any images it asked for). It runs on the server, independent of
@@ -55,10 +55,30 @@ function emitTo(t: Turn, e: TurnEvent) {
   for (const l of t.listeners) l(e);
 }
 
-export async function toRequestMessages(messages: Message[], vision: boolean): Promise<ChatRequestMessage[]> {
-  return Promise.all(
-    messages.map(async (m) => {
-      if (m.role === "assistant") return { role: "assistant" as const, content: m.content };
+/**
+ * An earlier reply's memory tool calls, replayed as real tool calls in front of its text. Only these are
+ * replayed (searches and runs aren't): the conversation's memory list is a snapshot from its start, so
+ * this is how the model knows what it saved, changed or forgot since, and under which ids.
+ */
+function memoryReplay(m: Message): ChatRequestMessage[] {
+  const done = (m.tools ?? []).filter((t) => t.memory && t.status === "done");
+  if (!done.length) return [];
+  const args = (t: ToolEvent): Record<string, unknown> => {
+    const c = t.memory!;
+    if (t.name === "remember") return { text: t.label || c.text };
+    if (t.name === "update_memory") return { id: `m${c.id}`, text: c.text };
+    return { id: `m${c.id}` };
+  };
+  return [
+    { role: "assistant", content: "", tool_calls: done.map((t) => ({ function: { name: t.name, arguments: args(t) } })) },
+    ...done.map((t): ChatRequestMessage => ({ role: "tool", tool_name: t.name, content: memoryResult(t.memory!) })),
+  ];
+}
+
+export async function toRequestMessages(messages: Message[], vision: boolean, memory = true): Promise<ChatRequestMessage[]> {
+  const out = await Promise.all(
+    messages.map(async (m): Promise<ChatRequestMessage[]> => {
+      if (m.role === "assistant") return [...(memory ? memoryReplay(m) : []), { role: "assistant" as const, content: m.content }];
       const parts: string[] = [];
       const images: string[] = [];
       for (const a of m.attachments ?? []) {
@@ -69,9 +89,10 @@ export async function toRequestMessages(messages: Message[], vision: boolean): P
         } else parts.push(textAttachmentBlock(a, data.toString("utf8")));
       }
       if (m.content) parts.push(m.content);
-      return { role: "user" as const, content: parts.join("\n\n"), ...(images.length ? { images } : {}) };
+      return [{ role: "user" as const, content: parts.join("\n\n"), ...(images.length ? { images } : {}) }];
     })
   );
+  return out.flat();
 }
 
 function titleFrom(text: string): string {
@@ -184,9 +205,11 @@ async function run(t: Turn, req: TurnRequest, history: Message[], imageOnly: { s
     if (!imageOnly) {
       const { getModel } = await import("./ollama");
       const model = await getModel(req.settings.model);
-      const messages = await toRequestMessages(history, !!model?.capabilities.includes("vision"));
+      const memoryOn = req.settings.memory !== false;
+      const messages = await toRequestMessages(history, !!model?.capabilities.includes("vision"), memoryOn);
       try {
-        await runChat({ ...req.settings, messages }, emit, signal);
+        const memories = memoryOn ? store.memorySnapshot(t.conversationId) : undefined;
+        await runChat({ ...req.settings, messages, memories, conversationId: t.conversationId }, emit, signal);
       } catch (e) {
         if (!signal.aborted) emit({ t: "error", message: e instanceof Error ? e.message : String(e) });
       }

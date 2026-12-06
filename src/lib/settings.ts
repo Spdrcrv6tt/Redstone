@@ -21,6 +21,8 @@ export interface Settings {
   imageTool: boolean;
   /** run_python: the model can run Python in the sandbox to check its work. */
   pythonTool: boolean;
+  /** Saved memory: the model remembers facts across chats and reads them back. */
+  memory: boolean;
   imageQuality: ImageQuality;
   imageAspect: ImageAspect;
   sendOnEnter: boolean;
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   searchMode: "auto",
   imageTool: true,
   pythonTool: true,
+  memory: true,
   imageQuality: "photo",
   imageAspect: "square",
   sendOnEnter: true,
