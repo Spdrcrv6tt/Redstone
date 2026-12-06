@@ -79,7 +79,15 @@ export function Thread() {
   });
   useEffect(() => {
     if (from === 0) return;
-    return whenIdle(() => setShown((v) => ({ ...v, from: startBefore(latest.current, v.from, BATCH) })));
+    return whenIdle(() =>
+      setShown((v) => {
+        // Step back from what's on screen now (the same clamp as `from`), so a regenerate or an edit that dropped
+        // messages meanwhile can't leave the next step stuck behind the clamp or reading past the end.
+        const msgs = latest.current;
+        const at = Math.min(v.from, startBefore(msgs, msgs.length, FIRST));
+        return { ...v, from: startBefore(msgs, at, BATCH) };
+      }),
+    );
   }, [from]);
 
   const toBottom = useCallback((smooth = false) => {
