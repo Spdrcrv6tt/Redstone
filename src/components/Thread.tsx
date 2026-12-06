@@ -7,11 +7,20 @@ import { useChat } from "@/lib/chat";
 import { MessageView, LiveMessage } from "./MessageView";
 
 const useStyles = makeStyles({
-  scroller: { flex: "1 1 auto", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", position: "relative" },
+  // Text fades out under the header instead of being cut mid-line, as on the iPhone. The fade is shorter than the
+  // column's top padding, so the first message is never dimmed.
+  scroller: {
+    flex: "1 1 auto",
+    minHeight: 0,
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+    position: "relative",
+    maskImage: "linear-gradient(to bottom, transparent, var(--rs-mask) 32px)",
+  },
   column: {
     maxWidth: "820px",
     margin: "0 auto",
-    padding: `${tokens.spacingVerticalXL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXXL}`,
+    padding: `34px ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXXL}`,
     display: "flex",
     flexDirection: "column",
     gap: tokens.spacingVerticalXL,

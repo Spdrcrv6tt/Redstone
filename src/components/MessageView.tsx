@@ -60,7 +60,17 @@ const useStyles = makeStyles({
   editorActions: { display: "flex", justifyContent: "flex-end", gap: tokens.spacingHorizontalS },
   assistant: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalS, minWidth: 0 },
   actions: { display: "flex", alignItems: "center", gap: "2px", color: tokens.colorNeutralForeground3, minHeight: "28px" },
-  stats: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3, marginLeft: tokens.spacingHorizontalS, fontVariantNumeric: "tabular-nums" },
+  // One line, cut with an ellipsis on a phone; the whole line shows on hover.
+  stats: {
+    fontSize: tokens.fontSizeBase200,
+    color: tokens.colorNeutralForeground3,
+    marginLeft: tokens.spacingHorizontalS,
+    fontVariantNumeric: "tabular-nums",
+    minWidth: 0,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
   images: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM },
   waiting: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase300, display: "flex", alignItems: "center", gap: "10px" },
 });
@@ -248,7 +258,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, isLast }: { m
               Continue
             </Button>
           )}
-          <span className={s.stats}>{formatStats(message.stats, message.model)}</span>
+          <span className={s.stats} title={formatStats(message.stats, message.model)}>{formatStats(message.stats, message.model)}</span>
         </div>
       )}
       {debug && <DebugDetails info={debug} />}
