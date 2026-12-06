@@ -252,91 +252,94 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
               aria-label="Message"
             />
             <div className="composer-bar">
-              {!imageMode && (
-                <Menu positioning="above-start">
-                  <MenuTrigger disableButtonEnhancement>
-                    <Tooltip content="Attach files or a folder" relationship="label">
-                      <Button appearance="subtle" size="small" icon={<AttachRegular />} />
-                    </Tooltip>
-                  </MenuTrigger>
-                  <MenuPopover>
-                    <MenuList>
-                      <MenuItem icon={<DocumentRegular />} onClick={() => filePicker.current?.click()}>
-                        Files and images
-                      </MenuItem>
-                      <MenuItem icon={<FolderRegular />} onClick={() => folderPicker.current?.click()}>
-                        A code folder
-                      </MenuItem>
-                    </MenuList>
-                  </MenuPopover>
-                </Menu>
-              )}
-              {imageMode ? (
-                <Menu
-                  checkedValues={{ quality: [imageQuality], aspect: [imageAspect] }}
-                  onCheckedValueChange={(_, d) => {
-                    if (d.name === "quality") update({ imageQuality: d.checkedItems[0] as ImageQuality });
-                    if (d.name === "aspect") update({ imageAspect: d.checkedItems[0] as ImageAspect });
-                  }}
-                  positioning="above-start"
-                >
-                  <MenuTrigger disableButtonEnhancement>
-                    <Button appearance="subtle" size="small" icon={<ImageRegular />}>
-                      {imageQuality === "photo" ? "Photo" : "Fast"}, {ASPECTS.find((a) => a[0] === imageAspect)?.[1]}
-                    </Button>
-                  </MenuTrigger>
-                  <MenuPopover>
-                    <MenuList>
-                      <MenuGroup>
-                        <MenuGroupHeader>Model</MenuGroupHeader>
-                        <MenuItemRadio name="quality" value="photo" secondaryContent="about 2 min">
-                          Photo (Z-Image base)
-                        </MenuItemRadio>
-                        <MenuItemRadio name="quality" value="fast" secondaryContent="about 1 min">
-                          Fast (Z-Image turbo)
-                        </MenuItemRadio>
-                      </MenuGroup>
-                      <MenuDivider />
-                      <MenuGroup>
-                        <MenuGroupHeader>Shape</MenuGroupHeader>
-                        {ASPECTS.map(([v, label]) => (
-                          <MenuItemRadio key={v} name="aspect" value={v}>
-                            {label}
+              <div className="composer-tools">
+                {!imageMode && (
+                  <Menu positioning="above-start">
+                    <MenuTrigger disableButtonEnhancement>
+                      <Tooltip content="Attach files or a folder" relationship="label">
+                        <Button appearance="subtle" size="small" icon={<AttachRegular />} />
+                      </Tooltip>
+                    </MenuTrigger>
+                    <MenuPopover>
+                      <MenuList>
+                        <MenuItem icon={<DocumentRegular />} onClick={() => filePicker.current?.click()}>
+                          Files and images
+                        </MenuItem>
+                        <MenuItem icon={<FolderRegular />} onClick={() => folderPicker.current?.click()}>
+                          A code folder
+                        </MenuItem>
+                      </MenuList>
+                    </MenuPopover>
+                  </Menu>
+                )}
+                {imageMode ? (
+                  <Menu
+                    checkedValues={{ quality: [imageQuality], aspect: [imageAspect] }}
+                    onCheckedValueChange={(_, d) => {
+                      if (d.name === "quality") update({ imageQuality: d.checkedItems[0] as ImageQuality });
+                      if (d.name === "aspect") update({ imageAspect: d.checkedItems[0] as ImageAspect });
+                    }}
+                    positioning="above-start"
+                  >
+                    <MenuTrigger disableButtonEnhancement>
+                      <Button appearance="subtle" size="small" icon={<ImageRegular />}>
+                        {imageQuality === "photo" ? "Photo" : "Fast"}, {ASPECTS.find((a) => a[0] === imageAspect)?.[1]}
+                      </Button>
+                    </MenuTrigger>
+                    <MenuPopover>
+                      <MenuList>
+                        <MenuGroup>
+                          <MenuGroupHeader>Model</MenuGroupHeader>
+                          <MenuItemRadio name="quality" value="photo" secondaryContent="about 2 min">
+                            Photo (Z-Image base)
                           </MenuItemRadio>
-                        ))}
-                      </MenuGroup>
-                    </MenuList>
-                  </MenuPopover>
-                </Menu>
-              ) : (
-                <>
-                  <ModelPicker />
-                  <ReasoningPicker />
-                  <ToolsPicker />
-                </>
-              )}
-              <span className="code-spacer" />
-              <Tooltip content={imageMode ? "Back to chat" : "Create an image"} relationship="label">
-                <Button
-                  appearance={imageMode ? "secondary" : "subtle"}
-                  size="small"
-                  icon={<ImageSparkleRegular />}
-                  onClick={() => setImageMode(!imageMode)}
-                  aria-pressed={imageMode}
-                />
-              </Tooltip>
-              <Tooltip content="Dictate" relationship="label">
-                <Button appearance="subtle" size="small" icon={<MicRegular />} onClick={() => void dictate()} aria-label="Dictate" />
-              </Tooltip>
-              {live ? (
-                <Tooltip content="Stop (Esc)" relationship="label">
-                  <Button appearance="primary" shape="circular" icon={<StopFilled />} onClick={stop} />
+                          <MenuItemRadio name="quality" value="fast" secondaryContent="about 1 min">
+                            Fast (Z-Image turbo)
+                          </MenuItemRadio>
+                        </MenuGroup>
+                        <MenuDivider />
+                        <MenuGroup>
+                          <MenuGroupHeader>Shape</MenuGroupHeader>
+                          {ASPECTS.map(([v, label]) => (
+                            <MenuItemRadio key={v} name="aspect" value={v}>
+                              {label}
+                            </MenuItemRadio>
+                          ))}
+                        </MenuGroup>
+                      </MenuList>
+                    </MenuPopover>
+                  </Menu>
+                ) : (
+                  <>
+                    <ModelPicker />
+                    <ReasoningPicker />
+                    <ToolsPicker />
+                  </>
+                )}
+              </div>
+              <div className="composer-actions">
+                <Tooltip content={imageMode ? "Back to chat" : "Create an image"} relationship="label">
+                  <Button
+                    appearance={imageMode ? "secondary" : "subtle"}
+                    size="small"
+                    icon={<ImageSparkleRegular />}
+                    onClick={() => setImageMode(!imageMode)}
+                    aria-pressed={imageMode}
+                  />
                 </Tooltip>
-              ) : (
-                <Tooltip content={imageMode ? "Create image" : sendOnEnter ? "Send (Enter)" : "Send (Ctrl+Enter)"} relationship="label">
-                  <Button appearance="primary" shape="circular" icon={<ArrowUpFilled />} disabled={!canSend} onClick={submit} />
+                <Tooltip content="Dictate" relationship="label">
+                  <Button appearance="subtle" size="small" icon={<MicRegular />} onClick={() => void dictate()} aria-label="Dictate" />
                 </Tooltip>
-              )}
+                {live ? (
+                  <Tooltip content="Stop (Esc)" relationship="label">
+                    <Button appearance="primary" shape="circular" icon={<StopFilled />} onClick={stop} />
+                  </Tooltip>
+                ) : (
+                  <Tooltip content={imageMode ? "Create image" : sendOnEnter ? "Send (Enter)" : "Send (Ctrl+Enter)"} relationship="label">
+                    <Button appearance="primary" shape="circular" icon={<ArrowUpFilled />} disabled={!canSend} onClick={submit} />
+                  </Tooltip>
+                )}
+              </div>
             </div>
           </>
         )}

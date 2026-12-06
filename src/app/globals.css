@@ -742,9 +742,31 @@ body {
 .composer-bar {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   padding: 4px 8px 8px;
-  flex-wrap: wrap;
+}
+/* The pickers scroll sideways on a narrow screen; image, mic and send always stay on the right. */
+.composer-tools {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to left, transparent, #000 14px);
+}
+.composer-tools::-webkit-scrollbar {
+  display: none;
+}
+.composer-tools > * {
+  flex: none;
+}
+.composer-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 /* Dictation in place of the text box: the words as they're heard, then cancel, a live wave, the time and done. */
 .dictation-text {
@@ -1009,5 +1031,8 @@ body {
   }
   .md {
     font-size: var(--fontSizeBase300);
+  }
+  .picker-button {
+    max-width: 150px;
   }
 }
