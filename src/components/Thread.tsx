@@ -4,7 +4,35 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Button, makeStyles, tokens } from "@fluentui/react-components";
 import { ArrowDownRegular } from "@fluentui/react-icons";
 import { useChat } from "@/lib/chat";
+import type { Message } from "@/lib/types";
 import { MessageView, LiveMessage } from "./MessageView";
+
+// A long chat opens with its last few screens of messages, the ones in view, and the earlier ones follow a batch at a
+// time when the page is idle. Rendering every reply's Markdown at once froze the page: 0.74 s for an 80-message
+// chat on a phone-speed CPU. Chats shorter than the first batch render whole, as before.
+// The first batch fills a tall screen; later ones stay small so the page can answer between them.
+const FIRST = { chars: 4000, count: 4 };
+const BATCH = { chars: 2500, count: 2 };
+const weight = (m: Message) => (m.content?.length ?? 0) + 200;
+
+/** Where to start so that at least `size.chars` worth of messages, and `size.count` of them, come before `end`. */
+function startBefore(messages: Message[], end: number, size: { chars: number; count: number }): number {
+  let total = 0;
+  for (let i = end - 1; i >= 0; i--) {
+    total += weight(messages[i]);
+    if (total >= size.chars && end - i >= size.count) return i;
+  }
+  return 0;
+}
+
+const whenIdle = (fn: () => void): (() => void) => {
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(fn, { timeout: 250 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(fn, 16);
+  return () => window.clearTimeout(id);
+};
 
 const useStyles = makeStyles({
   // Text fades out under the header instead of being cut mid-line, as on the iPhone. The fade is shorter than the
@@ -46,6 +74,23 @@ export function Thread() {
   const pinned = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
+  // Which message the thread starts at, reset whenever a chat opens or its messages arrive.
+  const loaded = messages.length > 0;
+  const openKey = `${activeId}:${loaded}`;
+  const [shown, setShown] = useState({ key: "", from: 0 });
+  if (shown.key !== openKey) setShown({ key: openKey, from: startBefore(messages, messages.length, FIRST) });
+  // Never hide the end, even if messages were removed (an edit or a retry) since.
+  const from = Math.min(shown.from, startBefore(messages, messages.length, FIRST));
+  // Through a ref, so a reply streaming meanwhile (new messages each token) doesn't keep putting the next batch off.
+  const latest = useRef(messages);
+  useEffect(() => {
+    latest.current = messages;
+  });
+  useEffect(() => {
+    if (from === 0) return;
+    return whenIdle(() => setShown((v) => ({ ...v, from: startBefore(latest.current, v.from, BATCH) })));
+  }, [from]);
+
   const toBottom = useCallback((smooth = false) => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
@@ -73,7 +118,6 @@ export function Thread() {
   }, []);
 
   // Opening a chat: jump to the end once its messages have arrived (they load after the id changes).
-  const loaded = messages.length > 0;
   useLayoutEffect(() => {
     pinned.current = true;
     toBottom();
@@ -90,9 +134,10 @@ export function Thread() {
   return (
     <div ref={scroller} className={s.scroller}>
       <div ref={inner} className={s.column} role="log" aria-live="off">
-        {messages.map((m, i) => (
-          <MessageView key={m.id} message={m} isLastAssistant={!hasLive && i === lastAssistant && i === messages.length - 1} />
-        ))}
+        {messages.slice(from).map((m, j) => {
+          const i = from + j;
+          return <MessageView key={m.id} message={m} isLastAssistant={!hasLive && i === lastAssistant && i === messages.length - 1} />;
+        })}
         {hasLive && <LiveMessage />}
       </div>
       {showJump && (
