@@ -42,14 +42,14 @@ import { useMediaQuery } from "@/lib/hooks";
 import type { ConversationMeta, Message } from "@/lib/types";
 
 const useStyles = makeStyles({
-  drawer: { width: "272px", backgroundColor: tokens.colorNeutralBackground2, borderRight: `1px solid ${tokens.colorNeutralStroke3}` },
+  drawer: { width: "272px", backgroundColor: "var(--rs-side)", borderRight: "none" },
   header: { paddingBottom: tokens.spacingVerticalS },
   brandRow: { display: "flex", alignItems: "center", gap: tokens.spacingHorizontalS },
   brand: { display: "flex", alignItems: "center", gap: "10px", flex: "1 1 auto", fontWeight: tokens.fontWeightSemibold, fontSize: tokens.fontSizeBase400 },
   mark: { width: "22px", height: "22px" },
   newChat: { width: "100%", justifyContent: "flex-start", marginTop: tokens.spacingVerticalS },
   nav: { width: "100%", justifyContent: "flex-start", marginTop: "2px" },
-  search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS },
+  search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS, borderRadius: "999px", backgroundColor: "var(--rs-card)" },
   body: { paddingLeft: tokens.spacingHorizontalS, paddingRight: tokens.spacingHorizontalS },
   group: {
     fontSize: tokens.fontSizeBase200,
@@ -59,11 +59,11 @@ const useStyles = makeStyles({
   item: {
     display: "flex",
     alignItems: "center",
-    borderRadius: tokens.borderRadiusMedium,
+    borderRadius: "10px",
     color: tokens.colorNeutralForeground2,
     ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
   },
-  itemActive: { backgroundColor: tokens.colorSubtleBackgroundSelected, color: tokens.colorNeutralForeground1 },
+  itemActive: { backgroundColor: "var(--rs-bubble)", color: tokens.colorNeutralForeground1 },
   itemButton: {
     flex: "1 1 auto",
     minWidth: 0,
@@ -99,7 +99,7 @@ const useStyles = makeStyles({
     ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}` },
   },
   empty: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, padding: tokens.spacingHorizontalS },
-  footer: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "2px", borderTop: `1px solid ${tokens.colorNeutralStroke3}` },
+  footer: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "2px", borderTop: "1px solid var(--rs-hairline)" },
   footerButton: { justifyContent: "flex-start" },
 });
 
@@ -241,7 +241,7 @@ export function Sidebar() {
             </Tooltip>
           </div>
           <Tooltip content="Ctrl+Shift+O" relationship="description">
-            <Button className={s.newChat} appearance="secondary" icon={<ComposeRegular />} onClick={() => pick(newChat)}>
+            <Button className={s.newChat} appearance="subtle" icon={<ComposeRegular />} onClick={() => pick(newChat)}>
               New chat
             </Button>
           </Tooltip>
@@ -251,8 +251,8 @@ export function Sidebar() {
           </Button>
           <SearchBox
             className={s.search}
+            appearance="filled-lighter"
             placeholder="Search chats"
-            size="small"
             value={query}
             onChange={(_, d) => setQuery(d.value)}
           />

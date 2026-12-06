@@ -20,7 +20,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowUpFilled,
-  AttachRegular,
+  AddRegular,
   DismissRegular,
   DocumentRegular,
   FolderRegular,
@@ -35,7 +35,7 @@ import { useUi } from "@/lib/ui";
 import { formatBytes, processFiles, type PendingAttachment } from "@/lib/attachments";
 import { appendDictation, DictationError, useDictation } from "@/lib/dictation";
 import { DictationView } from "./DictationView";
-import { ModelPicker, ReasoningPicker, ToolsPicker } from "./ModelPicker";
+import { ReasoningPicker, ToolsPicker } from "./ModelPicker";
 import { TOASTER_ID } from "./Providers";
 import type { ImageAspect, ImageQuality } from "@/lib/types";
 
@@ -239,7 +239,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
               className="composer-input"
               rows={1}
               value={text}
-              placeholder={imageMode ? "Describe the image to create" : `Message ${model?.name ?? "the model"}`}
+              placeholder={imageMode ? "Describe the image to create" : "Ask Redstone"}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKeyDown}
               onPaste={(e) => {
@@ -257,7 +257,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
                   <Menu positioning="above-start">
                     <MenuTrigger disableButtonEnhancement>
                       <Tooltip content="Attach files or a folder" relationship="label">
-                        <Button appearance="subtle" size="small" icon={<AttachRegular />} />
+                        <Button className="composer-plus" appearance="subtle" shape="circular" icon={<AddRegular />} aria-label="Add files" />
                       </Tooltip>
                     </MenuTrigger>
                     <MenuPopover>
@@ -311,7 +311,6 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
                   </Menu>
                 ) : (
                   <>
-                    <ModelPicker />
                     <ReasoningPicker />
                     <ToolsPicker />
                   </>
@@ -332,11 +331,11 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
                 </Tooltip>
                 {live ? (
                   <Tooltip content="Stop (Esc)" relationship="label">
-                    <Button appearance="primary" shape="circular" icon={<StopFilled />} onClick={stop} />
+                    <Button className="composer-send" appearance="primary" shape="circular" icon={<StopFilled />} onClick={stop} />
                   </Tooltip>
                 ) : (
                   <Tooltip content={imageMode ? "Create image" : sendOnEnter ? "Send (Enter)" : "Send (Ctrl+Enter)"} relationship="label">
-                    <Button appearance="primary" shape="circular" icon={<ArrowUpFilled />} disabled={!canSend} onClick={submit} />
+                    <Button className="composer-send" appearance="primary" shape="circular" icon={<ArrowUpFilled />} disabled={!canSend} onClick={submit} />
                   </Tooltip>
                 )}
               </div>

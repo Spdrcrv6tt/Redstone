@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { Button, MessageBar, MessageBarActions, MessageBarBody, Spinner, Tooltip, makeStyles, tokens, mergeClasses } from "@fluentui/react-components";
-import { CodeRegular, ComposeRegular, DismissRegular, PanelLeftExpandRegular } from "@fluentui/react-icons";
+import { CodeRegular, ComposeRegular, DismissRegular, NavigationRegular } from "@fluentui/react-icons";
 import { useChat } from "@/lib/chat";
 import { useUi } from "@/lib/ui";
 import { Sidebar } from "./Sidebar";
@@ -11,34 +11,26 @@ import { Composer } from "./Composer";
 import { CodePanel } from "./CodePanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { EmptyState } from "./EmptyState";
+import { ModelPicker } from "./ModelPicker";
 
 const useStyles = makeStyles({
   shell: {
     display: "flex",
     height: "100dvh",
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: "var(--rs-page)",
     color: tokens.colorNeutralForeground1,
   },
   main: { flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", position: "relative" },
+  // The iPhone app's top bar: a round chats button, the model as a pill, new chat and the code panel in a
+  // capsule. No title and no rule under it; the chat's title is the tab's.
   header: {
-    height: "48px",
+    height: "64px",
     flex: "0 0 auto",
     display: "flex",
     alignItems: "center",
-    gap: tokens.spacingHorizontalXS,
-    padding: `0 ${tokens.spacingHorizontalS}`,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke3}`,
-  },
-  title: {
-    flex: "1 1 auto",
-    minWidth: 0,
-    fontSize: tokens.fontSizeBase300,
-    fontWeight: tokens.fontWeightSemibold,
-    whiteSpace: "nowrap",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    paddingLeft: tokens.spacingHorizontalXS,
+    gap: "10px",
+    padding: "0 16px",
   },
   body: { flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" },
   loading: { margin: "auto" },
@@ -98,23 +90,25 @@ export function ChatApp() {
       <main className={s.main}>
         <header className={s.header}>
           {!sidebarOpen && (
-            <>
-              <Tooltip content="Show sidebar (Ctrl+B)" relationship="label">
-                <Button appearance="subtle" icon={<PanelLeftExpandRegular />} onClick={toggleSidebar} />
-              </Tooltip>
-              <Tooltip content="New chat (Ctrl+Shift+O)" relationship="label">
-                <Button appearance="subtle" icon={<ComposeRegular />} onClick={newChat} />
-              </Tooltip>
-            </>
+            <Tooltip content="Chats (Ctrl+B)" relationship="label">
+              <Button className="header-circle" appearance="subtle" shape="circular" icon={<NavigationRegular />} onClick={toggleSidebar} />
+            </Tooltip>
           )}
-          <div className={s.title}>{activeId ? title : "New chat"}</div>
-          <Tooltip content={panel ? "Close code panel (Ctrl+\\)" : "Open code panel (Ctrl+\\)"} relationship="label">
-            <Button
-              appearance={panel ? "secondary" : "subtle"}
-              icon={<CodeRegular />}
-              onClick={() => (panel ? closePanel() : openPanel({ kind: "snippet", code: "", lang: "" }))}
-            />
-          </Tooltip>
+          <ModelPicker inHeader />
+          <span className="code-spacer" />
+          <div className="header-capsule">
+            <Tooltip content="New chat (Ctrl+Shift+O)" relationship="label">
+              <Button appearance="subtle" shape="circular" icon={<ComposeRegular />} onClick={newChat} />
+            </Tooltip>
+            <Tooltip content={panel ? "Close code panel (Ctrl+\\)" : "Open code panel (Ctrl+\\)"} relationship="label">
+              <Button
+                appearance={panel ? "secondary" : "subtle"}
+                shape="circular"
+                icon={<CodeRegular />}
+                onClick={() => (panel ? closePanel() : openPanel({ kind: "snippet", code: "", lang: "" }))}
+              />
+            </Tooltip>
+          </div>
         </header>
         <div className={mergeClasses(s.body)}>
           {!ready ? (

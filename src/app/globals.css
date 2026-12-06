@@ -1,5 +1,7 @@
 /* Redstone 2. Fluent UI supplies the tokens (as CSS variables inside .app-root); this file lays out the
-   chat surfaces and code. No gradients, glows or decorative motion. */
+   chat surfaces and code. The look follows the iPhone app: a soft gray page, serif replies, a floating composer
+   card and pill controls. The flame gradient and the ember dots appear only on the new-chat greeting, as on the
+   iPhone; nothing else glows or moves unless the model is working. */
 
 *,
 *::before,
@@ -9,12 +11,30 @@
 
 /* Tokens: every literal colour and font lives here. Fluent supplies the rest as CSS variables. */
 :root {
-  --rs-page: #fafafa;
+  --rs-page: #f7f7f5;
+  --rs-side: #efefec;
+  --rs-bubble: #eaeae6;
+  --rs-card: #ffffff;
+  --rs-hairline: #deded9;
+  --rs-prose: #1f1e1d;
+  --rs-ember: #ef2b2d;
+  --rs-ember-hover: #d9282b;
+  --rs-on-ember: #fff8f6;
+  --rs-ember-1: #ff8550;
+  --rs-ember-2: #ef2b2d;
+  --rs-ember-3: #b81a38;
+  /* Mask alpha: only its opacity matters. */
+  --rs-mask: #000;
+  /* Raised surfaces: elevation by shadow in light, a defined edge in dark (where shadows don't read). */
+  --rs-edge: transparent;
+  --rs-flame: linear-gradient(90deg, #ff7a45, #ef2b2d 55%, #b31a59);
+  --rs-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --rs-serif: ui-serif, "New York", "Iowan Old Style", Charter, "Sitka Text", Cambria, Georgia, serif;
   --rs-ink: #1c1c1c;
   --rs-font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
   --rs-preview-bg: #fdfdfc;
-  --rs-code-bg: #f6f6f5;
-  --rs-code-head: #efefee;
+  --rs-code-bg: #efefec;
+  --rs-code-head: #efefec;
   --rs-selection: rgba(196, 30, 34, 0.18);
   --rs-search-match: rgba(255, 196, 0, 0.35);
   --tok-keyword: #b3261e;
@@ -28,10 +48,17 @@
   --tok-heading: #b3261e;
 }
 :root[data-theme="dark"] {
-  --rs-page: #1c1c1c;
+  --rs-page: #151515;
+  --rs-side: #1b1b1a;
+  --rs-bubble: #2c2d2a;
+  --rs-card: #212120;
+  --rs-hairline: #2e2e2c;
+  --rs-prose: #edece8;
+  --rs-shadow: none;
+  --rs-edge: #2e2e2c;
   --rs-ink: #f2f2f2;
-  --rs-code-bg: #141414;
-  --rs-code-head: #1f1f1f;
+  --rs-code-bg: #1e1e1d;
+  --rs-code-head: #1e1e1d;
   --rs-selection: rgba(245, 85, 79, 0.28);
   --rs-search-match: rgba(255, 196, 0, 0.3);
   --tok-keyword: #ff8a80;
@@ -91,10 +118,13 @@ body {
 
 /* ---------- Prose ---------- */
 
+/* Replies read like the iPhone app's (and Claude's): a serif at a comfortable size with open line spacing, in a
+   warm near-black or near-white. */
 .md {
-  font-size: var(--fontSizeBase400);
+  font-family: var(--rs-serif);
+  font-size: 17px;
   line-height: 1.65;
-  color: var(--colorNeutralForeground1);
+  color: var(--rs-prose);
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -226,19 +256,19 @@ body {
 .code-block {
   color: var(--colorNeutralForeground1);
   margin: 0 0 1em;
-  border: 1px solid var(--colorNeutralStroke2);
-  border-radius: 8px;
+  border: 1px solid var(--rs-hairline);
+  border-radius: 16px;
   background: var(--rs-code-bg);
   overflow: hidden;
+  font-family: var(--rs-font);
 }
 .code-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 0 4px 0 12px;
+  min-height: 40px;
+  padding: 0 6px 0 16px;
   background: var(--rs-code-head);
-  border-bottom: 1px solid var(--colorNeutralStroke3);
   font-size: var(--fontSizeBase200);
   color: var(--colorNeutralForeground2);
 }
@@ -705,17 +735,18 @@ body {
   flex: 0 0 auto;
   padding: 0 16px max(14px, env(safe-area-inset-bottom));
 }
+/* The wide card from the iPhone app, floating on the page. */
 .composer {
   position: relative;
-  max-width: 820px;
+  max-width: 780px;
   margin: 0 auto;
-  background: var(--colorNeutralBackground1);
-  border: 1px solid var(--colorNeutralStroke1);
-  border-radius: 14px;
-  box-shadow: var(--shadow4);
+  background: var(--rs-card);
+  border: 1px solid var(--rs-edge);
+  border-radius: 26px;
+  box-shadow: var(--rs-shadow);
 }
 .composer:focus-within {
-  border-color: var(--colorNeutralStroke1Pressed);
+  border-color: var(--colorNeutralStroke1);
 }
 .composer.dragging {
   border-color: var(--colorBrandStroke1);
@@ -732,8 +763,8 @@ body {
   font: inherit;
   font-size: var(--fontSizeBase400);
   line-height: 1.5;
-  padding: 12px 14px 4px;
-  min-height: 48px;
+  padding: 16px 20px 6px;
+  min-height: 52px;
   max-height: 40vh;
 }
 .composer-input::placeholder {
@@ -743,7 +774,33 @@ body {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px 8px;
+  padding: 4px 10px 10px;
+}
+/* + in a soft circle, and send as the ember circle, as on the iPhone. Doubled classes outrank Fluent's own. */
+.composer-plus.composer-plus {
+  min-width: 36px;
+  width: 36px;
+  height: 36px;
+  background: var(--rs-bubble);
+  margin-right: 4px;
+}
+.composer-send.composer-send {
+  min-width: 36px;
+  width: 36px;
+  height: 36px;
+  background: var(--rs-ember);
+  border-color: transparent;
+  color: var(--rs-on-ember);
+}
+.composer-send.composer-send:hover {
+  background: var(--rs-ember-hover);
+}
+.composer-send.composer-send:active {
+  background: var(--rs-ember-3);
+}
+.composer-send.composer-send:disabled {
+  background: var(--rs-bubble);
+  color: var(--colorNeutralForegroundDisabled);
 }
 /* The pickers scroll sideways on a narrow screen; image, mic and send always stay on the right. */
 .composer-tools {
@@ -754,7 +811,7 @@ body {
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(to left, transparent, #000 14px);
+  mask-image: linear-gradient(to left, transparent, var(--rs-mask) 14px);
 }
 .composer-tools::-webkit-scrollbar {
   display: none;
@@ -938,6 +995,205 @@ body {
   flex: 0 0 auto;
 }
 
+/* ---------- Header ---------- */
+
+.header-pill.header-pill,
+.header-circle.header-circle,
+.header-capsule {
+  background: var(--rs-card);
+  box-shadow: var(--rs-shadow);
+  border: 1px solid var(--rs-edge);
+}
+.header-pill.header-pill {
+  height: 40px;
+  max-width: 280px;
+  padding: 0 12px 0 18px;
+  border-radius: 999px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.header-circle.header-circle {
+  min-width: 40px;
+  width: 40px;
+  height: 40px;
+}
+.header-capsule {
+  display: flex;
+  gap: 2px;
+  padding: 1px 3px;
+  border-radius: 999px;
+}
+.header-capsule .fui-Button {
+  min-width: 36px;
+  height: 36px;
+}
+
+/* ---------- New chat ---------- */
+
+.home {
+  flex: 1 1 auto;
+  position: relative;
+  overflow-y: auto;
+  display: flex;
+}
+.home-inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 780px;
+  margin: auto;
+  padding: 24px 16px 12vh;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.home-greeting {
+  padding: 0 8px;
+}
+.home-mark {
+  display: block;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 18px;
+}
+.home-greeting h1 {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+.home-hi {
+  width: fit-content;
+  background: var(--rs-flame);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.home-ask {
+  color: var(--colorNeutralForeground4);
+}
+.home-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.home-bottom .composer-wrap {
+  padding: 0;
+}
+.home-starts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.start-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--rs-hairline);
+  border-radius: 999px;
+  background: var(--rs-card);
+  color: var(--colorNeutralForeground1);
+  font: inherit;
+  font-size: var(--fontSizeBase300);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+.start-chip svg {
+  font-size: 18px;
+}
+.start-chip:hover {
+  background: var(--rs-bubble);
+}
+.start-chip:active {
+  background: var(--rs-hairline);
+}
+.start-chip[aria-pressed="true"] {
+  border-color: var(--rs-ember);
+  color: var(--rs-ember);
+}
+.start-chip:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 2px;
+}
+/* Ember dots behind the composer, densest at the bottom, over a soft wash of the flame. Drawn once, no motion. */
+.home-glow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 340px;
+  pointer-events: none;
+  background: var(--rs-flame);
+  opacity: 0.5;
+  -webkit-mask-image: radial-gradient(circle, var(--rs-mask) 1.3px, transparent 1.8px), radial-gradient(ellipse 60% 100% at 50% 100%, var(--rs-mask) 15%, transparent 80%);
+  -webkit-mask-size: 9px 9px, 100% 100%;
+  -webkit-mask-composite: source-in;
+  mask-image: radial-gradient(circle, var(--rs-mask) 1.3px, transparent 1.8px), radial-gradient(ellipse 60% 100% at 50% 100%, var(--rs-mask) 15%, transparent 80%);
+  mask-size: 9px 9px, 100% 100%;
+  mask-composite: intersect;
+}
+
+/* ---------- Working ---------- */
+
+/* Three ember dots stepping a third of a turn every 0.8 s on a springy curve, then resting: the iPhone app's
+   working mark. Shown only while the model works. */
+.ember-dots {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  animation: ember-orbit 2.4s infinite cubic-bezier(0.34, 1.45, 0.55, 1);
+}
+.ember-dots i {
+  position: absolute;
+  left: 34%;
+  top: 34%;
+  width: 32%;
+  height: 32%;
+  border-radius: 50%;
+}
+.ember-dots i:nth-child(1) {
+  background: var(--rs-ember-1);
+  transform: rotate(0deg) translateY(-95%);
+}
+.ember-dots i:nth-child(2) {
+  background: var(--rs-ember-2);
+  transform: rotate(120deg) translateY(-95%);
+}
+.ember-dots i:nth-child(3) {
+  background: var(--rs-ember-3);
+  transform: rotate(240deg) translateY(-95%);
+}
+@keyframes ember-orbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  22% {
+    transform: rotate(120deg);
+  }
+  33.33% {
+    transform: rotate(120deg);
+  }
+  55.33% {
+    transform: rotate(240deg);
+  }
+  66.67% {
+    transform: rotate(240deg);
+  }
+  88.67% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
 /* ---------- Code panel ---------- */
 
 .code-panel {
@@ -1030,7 +1286,31 @@ body {
     padding: 0 8px max(8px, env(safe-area-inset-bottom));
   }
   .md {
-    font-size: var(--fontSizeBase300);
+    font-size: 16px;
+  }
+  /* On a phone the greeting sits mid-screen and the quick starts and composer at the bottom. */
+  .home-inner {
+    margin: 0;
+    min-height: 100%;
+    padding: 0 10px max(8px, env(safe-area-inset-bottom));
+    justify-content: space-between;
+  }
+  .home-greeting {
+    margin: auto 0;
+    padding: 0 12px;
+  }
+  .home-greeting h1 {
+    font-size: 30px;
+  }
+  .home-starts {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* Fades at the right edge so the cut-off chip reads as "scroll for more". */
+    mask-image: linear-gradient(to left, transparent, var(--rs-mask) 28px);
+  }
+  .start-chip {
+    flex: 0 0 auto;
   }
   .picker-button {
     max-width: 150px;

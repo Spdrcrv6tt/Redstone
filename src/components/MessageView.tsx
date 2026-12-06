@@ -23,7 +23,7 @@ import { formatBytes } from "@/lib/attachments";
 import { citationSources } from "@/lib/sources";
 import type { Attachment, GeneratedImage, Message, Source, ToolEvent, TurnStats } from "@/lib/types";
 import { Markdown } from "./Markdown";
-import { Thinking } from "./Thinking";
+import { EmberDots, Thinking } from "./Thinking";
 import { ToolActivity } from "./ToolActivity";
 import { ImageCard } from "./ImageCard";
 import { DebugDetails } from "./DebugDetails";
@@ -32,10 +32,10 @@ const useStyles = makeStyles({
   user: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: tokens.spacingVerticalXS },
   bubble: {
     maxWidth: "min(85%, 640px)",
-    backgroundColor: tokens.colorNeutralBackground3,
-    border: `1px solid ${tokens.colorNeutralStroke3}`,
-    borderRadius: "14px 14px 4px 14px",
-    padding: "10px 14px",
+    backgroundColor: "var(--rs-bubble)",
+    color: "var(--rs-prose)",
+    borderRadius: "22px",
+    padding: "10px 18px",
     whiteSpace: "pre-wrap",
     overflowWrap: "anywhere",
     lineHeight: tokens.lineHeightBase400,
@@ -62,18 +62,7 @@ const useStyles = makeStyles({
   actions: { display: "flex", alignItems: "center", gap: "2px", color: tokens.colorNeutralForeground3, minHeight: "28px" },
   stats: { fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3, marginLeft: tokens.spacingHorizontalS, fontVariantNumeric: "tabular-nums" },
   images: { display: "flex", flexDirection: "column", gap: tokens.spacingVerticalM },
-  cursor: {
-    display: "inline-block",
-    width: "8px",
-    height: "1.1em",
-    verticalAlign: "text-bottom",
-    backgroundColor: tokens.colorNeutralForeground3,
-    animationName: { "0%, 100%": { opacity: 1 }, "50%": { opacity: 0.2 } },
-    animationDuration: "1s",
-    animationIterationCount: "infinite",
-    "@media (prefers-reduced-motion: reduce)": { animationName: "none" },
-  },
-  waiting: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase300 },
+  waiting: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase300, display: "flex", alignItems: "center", gap: "10px" },
 });
 
 function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
@@ -201,7 +190,12 @@ function AssistantBody({ messageId, content, thinking, thinkingMs, thinkingLive,
     <>
       {thinking && <Thinking text={thinking} ms={thinkingMs} live={!!thinkingLive} status={status} />}
       {!!tools?.length && <ToolActivity tools={tools} />}
-      {waiting && <div className={s.waiting}>{status ?? "Waiting for the model"}<span className={s.cursor} style={{ marginLeft: 6 }} /></div>}
+      {waiting && (
+        <div className={s.waiting}>
+          <EmberDots />
+          <span className="thinking-status">{status ?? "Working"}</span>
+        </div>
+      )}
       {content && <Markdown text={content} streaming={streaming} sources={sources} messageId={messageId} />}
       {!!images?.length && (
         <div className={s.images}>

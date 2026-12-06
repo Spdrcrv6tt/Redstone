@@ -1,8 +1,19 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { Spinner } from "@fluentui/react-components";
 import { ChevronRightRegular } from "@fluentui/react-icons";
+
+/** Redstone's working mark, as on the iPhone: three ember dots stepping round a small orbit. Real state only:
+ *  it shows while the model is working and goes when it stops. */
+export function EmberDots({ size = 16 }: { size?: number }) {
+  return (
+    <span className="ember-dots" style={{ width: size, height: size }} aria-hidden="true">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
 
 function seconds(ms?: number) {
   if (ms === undefined) return "";
@@ -26,7 +37,7 @@ export const Thinking = memo(function Thinking({ text, ms, live, status }: { tex
   return (
     <div className="thinking">
       <button className="thinking-head" onClick={() => setOpen(!open)} aria-expanded={showBody} disabled={live}>
-        {live ? <Spinner size="extra-tiny" /> : <ChevronRightRegular className={open ? "chev open" : "chev"} />}
+        {live ? <EmberDots /> : <ChevronRightRegular className={open ? "chev open" : "chev"} />}
         {live ? (
           <span key={status ?? "Thinking"} className="thinking-status">
             {status ?? "Thinking"}

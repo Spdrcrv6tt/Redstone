@@ -1,48 +1,60 @@
 "use client";
 
-import { useChat, useCurrentModel } from "@/lib/chat";
+import { CodeBlockRegular, GlobeRegular, ImageSparkleRegular } from "@fluentui/react-icons";
+import { useChat } from "@/lib/chat";
 import { useSettings } from "@/lib/settings";
+import { useUi } from "@/lib/ui";
 import { Composer } from "./Composer";
-import { modelDetails } from "./ModelPicker";
 
-function when(ts: number) {
-  const d = new Date(ts);
-  const today = new Date();
-  return d.toDateString() === today.toDateString()
-    ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-/** New chat: the composer front and centre, with the latest chats under it to pick up again. */
+/**
+ * A new chat, as the iPhone app shows it: the mark and "Hi John" in the flame gradient, set left like a page's
+ * first line, quick starts that switch on a real mode, and the composer. Ember dots glow behind it.
+ */
 export function EmptyState() {
-  const metas = useChat((s) => s.metas);
   const activeId = useChat((s) => s.activeId);
-  const open = useChat((s) => s.open);
-  const model = useCurrentModel();
   const name = useSettings((s) => s.displayName);
-  const recent = metas.slice(0, 5);
+  const searchMode = useSettings((s) => s.searchMode);
+  const update = useSettings((s) => s.update);
+  const imageMode = useUi((u) => u.imageMode);
+  const setImageMode = useUi((u) => u.setImageMode);
+  const first = name?.trim().split(/\s+/)[0];
 
   return (
-    <div className="empty">
-      <div className="empty-inner">
-        <h1 className="empty-title">{name ? `What are we working on, ${name}?` : "What are we working on?"}</h1>
-        {model && <p className="empty-model">{model.name}: {modelDetails(model)}</p>}
-        <Composer key={activeId ?? "new"} />
-        {recent.length > 0 && (
-          <section className="recent" aria-label="Recent chats">
-            <h2>Recent</h2>
-            <ul>
-              {recent.map((m) => (
-                <li key={m.id}>
-                  <button onClick={() => void open(m.id)}>
-                    <span className="recent-title">{m.title}</span>
-                    <span className="recent-when">{when(m.updatedAt)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+    <div className="home">
+      <div className="home-glow" aria-hidden="true" />
+      <div className="home-inner">
+        <div className="home-greeting">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/mark.svg" alt="" className="home-mark" />
+          <h1>
+            <span className="home-hi">{first ? `Hi ${first}` : "Hi there"}</span>
+            <span className="home-ask">What should we work on?</span>
+          </h1>
+        </div>
+        <div className="home-bottom">
+          <div className="home-starts" role="group" aria-label="Quick starts">
+            <button className="start-chip" aria-pressed={imageMode} onClick={() => setImageMode(!imageMode)}>
+              <ImageSparkleRegular />
+              Create an image
+            </button>
+            <button
+              className="start-chip"
+              aria-pressed={searchMode === "always"}
+              title={searchMode === "always" ? "Every message searches the web. Click to let the model decide." : "Search the web for every message"}
+              onClick={() => update({ searchMode: searchMode === "always" ? "auto" : "always" })}
+            >
+              <GlobeRegular />
+              Search the web
+            </button>
+            {/* A full page load, so Cloudflare Access can ask for its sign-in on the way in (as the sidebar's link does). */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            <a className="start-chip" href="/code">
+              <CodeBlockRegular />
+              Write code
+            </a>
+          </div>
+          <Composer key={activeId ?? "new"} />
+        </div>
       </div>
     </div>
   );

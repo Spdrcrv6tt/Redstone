@@ -33,7 +33,21 @@ export function modelDetails(m: ModelInfo): string {
     .join(", ");
 }
 
-export function ModelPicker() {
+/** "qwen4:35b-a3b-64k" -> "Qwen4 35B": the way assistant apps name their models (as the iPhone app does). */
+export function shortModelName(name: string): string {
+  const [base, tag = ""] = name.split(":");
+  const pretty = base
+    .replace(/^qwen/i, "Qwen")
+    .replace(/^gemma/i, "Gemma")
+    .replace(/^llama/i, "Llama")
+    .replace(/^deepseek/i, "DeepSeek")
+    .replace(/^mistral/i, "Mistral")
+    .replace(/^phi/i, "Phi");
+  const size = tag.match(/^(\d+(?:\.\d+)?)b\b/i);
+  return size ? `${pretty} ${size[1]}B` : pretty;
+}
+
+export function ModelPicker({ inHeader = false }: { inHeader?: boolean }) {
   const models = useChat((s) => s.models);
   const loaded = useChat((s) => s.loadedModels);
   const error = useChat((s) => s.modelsError);
@@ -46,11 +60,18 @@ export function ModelPicker() {
       checkedValues={{ model: current ? [current.name] : [] }}
       onCheckedValueChange={(_, d) => d.checkedItems[0] && setModel(d.checkedItems[0])}
       onOpenChange={(_, d) => d.open && void refresh()}
-      positioning="above-start"
+      positioning={inHeader ? "below-start" : "above-start"}
     >
       <MenuTrigger disableButtonEnhancement>
-        <Button appearance="subtle" size="small" iconPosition="after" icon={<ChevronDownRegular />} className="picker-button">
-          {current?.name ?? (error ? "Ollama unavailable" : "Loading models")}
+        <Button
+          appearance="subtle"
+          size={inHeader ? "medium" : "small"}
+          iconPosition="after"
+          icon={<ChevronDownRegular />}
+          className={inHeader ? "picker-button header-pill" : "picker-button"}
+          title={current?.name}
+        >
+          {current ? (inHeader ? shortModelName(current.name) : current.name) : error ? "Ollama unavailable" : "Loading models"}
         </Button>
       </MenuTrigger>
       <MenuPopover className="model-menu">
