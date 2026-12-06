@@ -303,11 +303,14 @@ final class AttachAndSwipeTests: XCTestCase {
             photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             sleep(1)
             snap("A1a-photo-selected")
-            // The checkmark at the top right adds the selection (the composer's own "Add" is at the bottom).
-            let check = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add", "Done"])).allElementsBoundByIndex
-                .first { $0.frame.minY < 250 && $0.frame.midX > app.frame.midX }
-            (check?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                ?? app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165))).tap()
+            // The checkmark at the top right ("Done") adds the selection. Listing the picker's buttons by index
+            // failed: its hierarchy changes between the listing and the lookup.
+            let done = app.buttons["Done"].firstMatch
+            if done.waitForExistence(timeout: 3) {
+                done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
+            }
             XCTAssertTrue(app.buttons["Remove Photo.jpg"].waitForExistence(timeout: 15), "a picked photo shows in the composer")
             snap("A1b-photo-attached")
             app.buttons["Remove Photo.jpg"].tap()
