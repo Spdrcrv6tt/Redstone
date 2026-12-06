@@ -42,9 +42,7 @@ export function LoginForm() {
       <form className="signin-card" onSubmit={submit}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/brand/mark.svg" alt="" className="signin-mark" />
-        <h1 className="signin-title">
-          <span className="home-hi">Redstone</span>
-        </h1>
+        <h1 className="signin-title">Redstone</h1>
         <p className="signin-note">Sign in to chat with the models on this PC.</p>
         {error && (
           <MessageBar intent="error">

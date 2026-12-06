@@ -22,6 +22,8 @@
   --rs-ember: #ef2b2d;
   --rs-ember-hover: #d9282b;
   --rs-on-ember: #fff8f6;
+  /* Ember as text, and behind text: 4.5:1 or better. --rs-ember itself is 4:1, enough for icons only. */
+  --rs-ember-text: #c41e22;
   --rs-ember-1: #ff8550;
   --rs-ember-2: #ef2b2d;
   --rs-ember-3: #b81a38;
@@ -60,6 +62,7 @@
   --rs-shadow: none;
   --rs-edge: #2e2e2c;
   --rs-ink: #f2f2f2;
+  --rs-ember-text: #ff6b5e;
   --rs-code-bg: #1e1e1d;
   --rs-code-head: #1e1e1d;
   --rs-selection: rgba(245, 85, 79, 0.28);
@@ -1121,7 +1124,7 @@ body {
 }
 .start-chip[aria-pressed="true"] {
   border-color: var(--rs-ember);
-  color: var(--rs-ember);
+  color: var(--rs-ember-text);
 }
 .start-chip:focus-visible {
   outline: 2px solid var(--colorStrokeFocus2);
@@ -1331,7 +1334,7 @@ body .fui-DialogSurface .fui-Button {
 }
 body .fui-DialogSurface :is(.fui-Input, .fui-Dropdown, .fui-Textarea) {
   border-radius: 12px;
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* Sign-in: the home page's paper and glow, with one rounded card. */
@@ -1353,6 +1356,7 @@ body .fui-DialogSurface :is(.fui-Input, .fui-Dropdown, .fui-Textarea) {
   gap: 16px;
   padding: 36px 32px 32px;
   background: var(--rs-card);
+  color: var(--rs-ink);
   border: 1px solid var(--rs-edge);
   border-radius: 28px;
   box-shadow: var(--rs-shadow);
@@ -1369,24 +1373,24 @@ body .fui-DialogSurface :is(.fui-Input, .fui-Dropdown, .fui-Textarea) {
 }
 .signin-note {
   margin: -8px 0 4px;
-  color: var(--rs-quiet);
+  color: var(--colorNeutralForeground3);
   font-size: 15px;
 }
 .signin .fui-Input {
   border-radius: 12px;
-  overflow: hidden;
+  overflow: clip;
 }
 .signin-go.signin-go {
   height: 44px;
   margin-top: 4px;
   border-radius: 999px;
   border-color: transparent;
-  background: var(--rs-ember);
+  background: var(--rs-ember-hover);
   color: var(--rs-on-ember);
   font-size: 15px;
 }
 .signin-go.signin-go:hover {
-  background: var(--rs-ember-hover);
+  background: var(--rs-ember-3);
 }
 .signin-go.signin-go:active {
   background: var(--rs-ember-3);
