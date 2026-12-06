@@ -30,7 +30,8 @@ const useStyles = makeStyles({
   mark: { width: "22px", height: "22px" },
   newSession: { width: "100%", justifyContent: "flex-start", marginTop: tokens.spacingVerticalS },
   nav: { width: "100%", justifyContent: "flex-start", marginTop: "2px" },
-  search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS, borderRadius: "999px", backgroundColor: "var(--rs-card)" },
+  // overflow: the focus underline would run straight past the pill's round ends.
+  search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS, borderRadius: "999px", overflow: "clip", backgroundColor: "var(--rs-card)" },
   body: { paddingLeft: tokens.spacingHorizontalS, paddingRight: tokens.spacingHorizontalS },
   group: {
     fontSize: tokens.fontSizeBase200,
