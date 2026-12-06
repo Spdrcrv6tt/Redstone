@@ -246,7 +246,7 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
         "- web_search: search before answering anything that may have changed since your training data, and for exact versions, APIs, prices, schedules or news. Search again with a better query if results are weak.",
         req.spoken
           ? "- When a fact comes from a search, name the source in passing (\"according to Reuters\"), never as a bracketed number. Never invent a source."
-          : "- Cite web facts inline with the bracketed number of the result you used, like [2]. Numbers continue across searches in the same reply. Never invent a source."
+          : "- Cite web facts inline with the bracketed number of the result you used, like [2]. Numbers continue across searches in the same reply. Only results of a search in this reply get numbers: when you answer without searching, write no bracketed numbers. Never invent a source."
       );
     if (tools.includes("read_page")) lines.push("- read_page: open a URL the user gives you, or a result whose snippet is too thin.");
     if (tools.includes("image_search")) lines.push("- image_search: show real photos when the user wants to see what something looks like.");
