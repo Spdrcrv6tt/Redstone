@@ -85,8 +85,15 @@ final class MarkdownTests: XCTestCase {
         XCTAssertTrue(out.contains("marktechpost +1\u{00A0}](redstone-cite://1)"), "a run of citations is one chip")
         XCTAssertTrue(out.contains("`[2]`"), "inline code is left alone")
         XCTAssertTrue(out.contains("[link](x)"))
-        XCTAssertTrue(out.contains("[9]"), "out-of-range numbers stay text")
+        XCTAssertTrue(out.contains("and [link](x) and. Both"), "a number with no source is dropped, with its space")
         XCTAssertEqual(MarkdownBlocks.sourceName(sources[1]), "bbc")
+    }
+
+    func testCitationsWithoutSources() {
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Seen from orbit [2][5].", sources: []), "Seen from orbit.")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Index arr[3] here.", sources: []), "Index arr[3] here.", "glued to a word: text")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("[1]: https://a.com", sources: []), "[1]: https://a.com", "a reference definition stays")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Use `x[2]` and (see [4]).", sources: []), "Use `x[2]` and (see).")
     }
 
     func testOpenMarkersCloseWhileStreaming() {
