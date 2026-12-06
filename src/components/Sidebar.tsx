@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -18,7 +18,6 @@ import {
   MenuItem,
   MenuList,
   MenuPopover,
-  MenuTrigger,
   SearchBox,
   Tooltip,
   makeStyles,
@@ -82,7 +81,23 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}` },
   },
-  more: { flex: "0 0 auto" },
+  more: {
+    flex: "0 0 auto",
+    display: "grid",
+    placeItems: "center",
+    width: "28px",
+    height: "28px",
+    marginRight: "2px",
+    padding: 0,
+    background: "none",
+    border: "none",
+    borderRadius: tokens.borderRadiusMedium,
+    color: "inherit",
+    fontSize: "16px",
+    cursor: "pointer",
+    ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
+    ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}` },
+  },
   empty: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, padding: tokens.spacingHorizontalS },
   footer: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "2px", borderTop: `1px solid ${tokens.colorNeutralStroke3}` },
   footerButton: { justifyContent: "flex-start" },
@@ -119,6 +134,35 @@ function download(name: string, text: string, type = "text/markdown") {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+interface RowProps {
+  id: string;
+  title: string;
+  active: boolean;
+  onOpen: (id: string) => void;
+  onMore: (id: string, target: HTMLElement) => void;
+}
+
+/** One chat in the list. Plain elements and memoized: with hundreds of chats, a full Fluent menu per row made
+ *  every new message re-render all of them (0.4 to 0.5 s of main thread in a dev build at send and at the end). */
+const ChatRow = memo(function ChatRow({ id, title, active, onOpen, onMore }: RowProps) {
+  const s = useStyles();
+  return (
+    <div className={mergeClasses(s.item, "rs-row", active && s.itemActive)}>
+      <button className={s.itemButton} title={title} onClick={() => onOpen(id)}>
+        {title}
+      </button>
+      <button
+        className={mergeClasses("rs-reveal", s.more)}
+        aria-label={`Options for ${title}`}
+        aria-haspopup="menu"
+        onClick={(e) => onMore(id, e.currentTarget)}
+      >
+        <MoreHorizontalRegular />
+      </button>
+    </div>
+  );
+});
+
 export function Sidebar() {
   const s = useStyles();
   const metas = useChat((st) => st.metas);
@@ -135,6 +179,7 @@ export function Sidebar() {
   const [renaming, setRenaming] = useState<ConversationMeta | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleting, setDeleting] = useState<ConversationMeta | null>(null);
+  const [menu, setMenu] = useState<{ meta: ConversationMeta; target: HTMLElement } | null>(null);
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -153,6 +198,17 @@ export function Sidebar() {
     fn();
     if (narrow) setSidebar(false);
   };
+  const onOpen = useCallback(
+    (id: string) => {
+      void open(id);
+      if (narrow) setSidebar(false);
+    },
+    [open, narrow, setSidebar]
+  );
+  const onMore = useCallback((id: string, target: HTMLElement) => {
+    const meta = useChat.getState().metas.find((m) => m.id === id);
+    if (meta) setMenu({ meta, target });
+  }, []);
 
   const exportChat = async (meta: ConversationMeta) => {
     const md = toMarkdown(meta, (await api.conversation(meta.id)).messages);
@@ -203,50 +259,42 @@ export function Sidebar() {
         </DrawerHeader>
         <DrawerBody className={s.body}>
           {!metas.length && <div className={s.empty}>Your chats will show up here.</div>}
-          {metas.length > 0 && !groups.length && <div className={s.empty}>No chats match â€œ{query}â€.</div>}
+          {metas.length > 0 && !groups.length && <div className={s.empty}>No chats match “{query}”.</div>}
           {groups.map((g) => (
             <section key={g.label} aria-label={g.label}>
               <div className={s.group}>{g.label}</div>
               {g.items.map((m) => (
-                <div key={m.id} className={mergeClasses(s.item, "rs-row", m.id === activeId && s.itemActive)}>
-                  <button className={s.itemButton} title={m.title} onClick={() => pick(() => void open(m.id))}>
-                    {m.title}
-                  </button>
-                  <Menu positioning="below-end">
-                    <MenuTrigger disableButtonEnhancement>
-                      <Button
-                        className={mergeClasses("rs-reveal", s.more)}
-                        appearance="transparent"
-                        size="small"
-                        icon={<MoreHorizontalRegular />}
-                        aria-label={`Options for ${m.title}`}
-                      />
-                    </MenuTrigger>
-                    <MenuPopover>
-                      <MenuList>
-                        <MenuItem
-                          icon={<RenameRegular />}
-                          onClick={() => {
-                            setRenameValue(m.title);
-                            setRenaming(m);
-                          }}
-                        >
-                          Rename
-                        </MenuItem>
-                        <MenuItem icon={<ArrowDownloadRegular />} onClick={() => void exportChat(m)}>
-                          Export as Markdown
-                        </MenuItem>
-                        <MenuItem icon={<DeleteRegular />} onClick={() => setDeleting(m)}>
-                          Delete
-                        </MenuItem>
-                      </MenuList>
-                    </MenuPopover>
-                  </Menu>
-                </div>
+                <ChatRow key={m.id} id={m.id} title={m.title} active={m.id === activeId} onOpen={onOpen} onMore={onMore} />
               ))}
             </section>
           ))}
         </DrawerBody>
+        <Menu
+          open={!!menu}
+          onOpenChange={(_, d) => !d.open && setMenu(null)}
+          positioning={{ target: menu?.target, position: "below", align: "end" }}
+        >
+          <MenuPopover>
+            <MenuList>
+              <MenuItem
+                icon={<RenameRegular />}
+                onClick={() => {
+                  if (!menu) return;
+                  setRenameValue(menu.meta.title);
+                  setRenaming(menu.meta);
+                }}
+              >
+                Rename
+              </MenuItem>
+              <MenuItem icon={<ArrowDownloadRegular />} onClick={() => menu && void exportChat(menu.meta)}>
+                Export as Markdown
+              </MenuItem>
+              <MenuItem icon={<DeleteRegular />} onClick={() => menu && setDeleting(menu.meta)}>
+                Delete
+              </MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
         <DrawerFooter className={s.footer}>
           <Button className={s.footerButton} appearance="subtle" icon={<SettingsRegular />} onClick={() => setSettings(true)}>
             Settings
@@ -289,7 +337,7 @@ export function Sidebar() {
           <DialogBody>
             <DialogTitle>Delete this chat?</DialogTitle>
             <DialogContent>
-              â€œ{deleting?.title}â€ and its attachments will be deleted from Redstone on every device. This can’t be undone.
+              “{deleting?.title}” and its attachments will be deleted from Redstone on every device. This can’t be undone.
             </DialogContent>
             <DialogActions>
               <Button appearance="secondary" onClick={() => setDeleting(null)}>
