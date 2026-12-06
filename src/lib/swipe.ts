@@ -53,6 +53,10 @@ export function useSwipeDrawer(enabled: boolean, open: boolean, setOpen: (open: 
       // Mostly sideways, in the direction that does something; anything else is a scroll.
       state = Math.abs(dx) > 1.5 * Math.abs(dy) && (open ? dx < 0 : dx > 0) ? "horizontal" : "off";
     };
+    // Once the swipe is ours, the browser shouldn't also scroll or go back with it.
+    const onMoveClaim = (e: TouchEvent) => {
+      if (state === "horizontal" && e.cancelable) e.preventDefault();
+    };
     const onEnd = (e: TouchEvent) => {
       if (state === "horizontal") {
         const t = e.changedTouches[0];
@@ -65,11 +69,13 @@ export function useSwipeDrawer(enabled: boolean, open: boolean, setOpen: (open: 
 
     document.addEventListener("touchstart", onStart, { passive: true });
     document.addEventListener("touchmove", onMove, { passive: true });
+    document.addEventListener("touchmove", onMoveClaim, { passive: false });
     document.addEventListener("touchend", onEnd, { passive: true });
     document.addEventListener("touchcancel", onEnd, { passive: true });
     return () => {
       document.removeEventListener("touchstart", onStart);
       document.removeEventListener("touchmove", onMove);
+      document.removeEventListener("touchmove", onMoveClaim);
       document.removeEventListener("touchend", onEnd);
       document.removeEventListener("touchcancel", onEnd);
     };
