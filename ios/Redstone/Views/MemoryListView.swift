@@ -153,7 +153,8 @@ struct MemoryChangeView: View {
             if tool.status == "error" {
                 Text(verb + (tool.error.map { ": " + $0 } ?? ""))
             } else {
-                Text(verb) + Text(" “\(tool.memory?.text ?? tool.label)”").foregroundStyle(.tertiary)
+                let quoted = Text("“\(tool.memory?.text ?? tool.label)”").foregroundStyle(.tertiary)
+                Text("\(verb) \(quoted)")
             }
         }
         .font(.subheadline)
