@@ -63,6 +63,10 @@ The composer's mic button turns speech into text in the message box, with no rep
 recognized on the phone. `GET wss://<server>/api/voice/dictate` with the same `Authorization` header; one
 socket per recording.
 
+The web app can't set headers on a WebSocket, so it connects with its session cookie instead; the server takes
+the cookie only when the request's `Origin` is the site itself, and hands the worker the same `Authorization`
+header either way (the cookie isn't passed on). It sends the same messages, with audio resampled in the browser.
+
 | Phone to server | When |
 |---|---|
 | `{"t":"hello","conversationId":"<id>","settings":{…}}` | First message. `conversationId` is the open chat (left out for a new chat or a Redstone Code session); `settings` is the typed turn's settings, so the clean-up shares the reply's cached prompt. The worker also starts loading the model. |

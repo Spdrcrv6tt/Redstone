@@ -194,6 +194,8 @@ const ANSWER_NOW =
  */
 const LASTING =
   /\b(?:from now on|going forward|from here on|for the rest of (?:this|the|our) (?:chat|conversation)|(?:in|for) this (?:chat|conversation)|until I say otherwise)\b|^(?:please\s+|and\s+|also\s+|ok(?:ay)?,?\s+)?(?:call me|always|never|stop|no more)\b|\b(?:you can|just|please|could you|can you) call me\b|\b(?:don't|do not)\b.*\b(?:again|anymore|any more)\b/i;
+// Openers that look like one but aren't: "Never mind, ...", "Stop, I meant Tuesday".
+const NOT_LASTING = /^(?:never ?mind|stop\s*[,.!?]|stop$)/i;
 
 export function standingInstructions(messages: { role: string; content: string }[]): string[] {
   const found: string[] = [];
@@ -203,7 +205,7 @@ export function standingInstructions(messages: { role: string; content: string }
     const own = m.content.replace(/(`{3,})[^\n]*\n[\s\S]*?\n\1/g, "").replace(/^Attached file: .*$/gm, "");
     for (const part of own.split(/(?<=[.!?])\s+|\n+/)) {
       const sentence = part.trim();
-      if (sentence && sentence.length <= 240 && LASTING.test(sentence) && !found.includes(sentence)) found.push(sentence);
+      if (sentence && sentence.length <= 240 && LASTING.test(sentence) && !NOT_LASTING.test(sentence) && !found.includes(sentence)) found.push(sentence);
     }
   }
   return found.slice(-5);
