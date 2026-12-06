@@ -1,7 +1,7 @@
 // Redstone production server: Next.js plus the Live voice socket.
 //
 // Next route handlers can't take WebSocket upgrades, so this wraps Next in a plain Node server. Upgrades to
-// /api/voice/live are authenticated with the same token as the API and piped to the voice worker
+// /api/voice/live (Live mode) and /api/voice/dictate (the mic button) are authenticated with the same token as the API and piped to the voice worker
 // (voice/worker.py), which this process starts, watches and restarts. Everything else goes to Next.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -17,6 +17,8 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
 const dataDir = process.env.REDSTONE_DATA_DIR?.trim() || "D:\\OLLAMA_HOST\\redstone-data";
 const LIVE_PATH = "/api/voice/live";
+// The mic button's dictation: audio in, text out, no reply (see voice/PROTOCOL.md).
+const DICTATE_PATH = "/api/voice/dictate";
 
 const app = next({ dev: false, dir, port });
 const handle = app.getRequestHandler();
@@ -142,7 +144,8 @@ function refuse(socket, status, text) {
 async function upgrade(req, socket, head) {
   socket.on("error", () => socket.destroy());
   const url = new URL(req.url ?? "/", "http://localhost");
-  if (url.pathname !== LIVE_PATH) return socket.destroy();
+  const target = url.pathname === LIVE_PATH ? "/live" : url.pathname === DICTATE_PATH ? "/dictate" : null;
+  if (!target) return socket.destroy();
   if (!(await authorized(req.headers.authorization))) return refuse(socket, 401, "Unauthorized");
   if (!voicePort) return refuse(socket, 503, "Service Unavailable");
 
@@ -152,7 +155,7 @@ async function upgrade(req, socket, head) {
     socket.destroy();
   });
   upstream.on("connect", () => {
-    const lines = [`GET /live HTTP/1.1`, `Host: 127.0.0.1:${voicePort}`, `X-Redstone-Voice-Key: ${voiceKey}`];
+    const lines = [`GET ${target} HTTP/1.1`, `Host: 127.0.0.1:${voicePort}`, `X-Redstone-Voice-Key: ${voiceKey}`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const name = req.rawHeaders[i];
       if (/^(host|x-redstone-voice-key)$/i.test(name)) continue;

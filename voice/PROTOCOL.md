@@ -56,3 +56,24 @@ the API). One socket per Live session. Text frames are JSON; binary frames are a
 - **Interrupting:** talking over the reply stops it within a few hundred ms (`flush`), the stored reply is
   cut to what was actually played, and what you said becomes the next message. If you cut in before a
   word of the reply played, your previous message is taken back and joined with what you say now.
+
+# Dictation (the mic button)
+
+The composer's mic button turns speech into text in the message box, with no reply and no voice. Nothing is
+recognized on the phone. `GET wss://<server>/api/voice/dictate` with the same `Authorization` header; one
+socket per recording.
+
+| Phone to server | When |
+|---|---|
+| `{"t":"hello","conversationId":"<id>","settings":{…}}` | First message. `conversationId` is the open chat (left out for a new chat or a Redstone Code session); `settings` is the typed turn's settings, so the clean-up shares the reply's cached prompt. The worker also starts loading the model. |
+| binary | Microphone audio, the same format as Live (16-bit little-endian PCM, mono, 16 kHz). |
+| `{"t":"stop"}` | The user tapped the mic again. |
+| `{"t":"cancel"}` | Drop it (the message was sent, or Live started). |
+
+| Server to phone | Meaning |
+|---|---|
+| `{"t":"ready"}` | Hello accepted. Audio sent before it is kept. |
+| `{"t":"partial","text":"…"}` | Everything heard so far, raw. Each stretch of speech is transcribed at the next pause (0.35 s), while you keep talking. |
+| `{"t":"final","text":"…","raw":"…"}` | After `stop`: the text cleaned up by the chat model with the conversation as context (names and terms the recognizer got wrong, punctuation, numbers, fillers), or the raw text if the clean-up failed or changed its length too much. The socket closes after it. |
+
+Typical timing: about 1 to 1.5 s from `stop` to `final` for 10 to 30 s of speech, most of it the clean-up.

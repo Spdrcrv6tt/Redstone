@@ -220,6 +220,10 @@ final class ChatStore {
 
     /// Settings for Live's replies: the chat's model and preferences, without reasoning (spoken replies should
     /// start right away). Models that can't turn reasoning off get their lightest level.
+    /// The typed turn's settings: dictation's clean-up uses the same prompt as the reply that follows it, so the
+    /// two share the model's cached prefix.
+    func dictationSettings() -> TurnSettings { turnSettings() }
+
     func liveSettings() -> TurnSettings {
         var s = turnSettings()
         if let model = currentModel, model.canThink {

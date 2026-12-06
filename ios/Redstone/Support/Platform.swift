@@ -1,6 +1,5 @@
 import AVFoundation
 import SafariServices
-import Speech
 import SwiftUI
 
 struct SafariView: UIViewControllerRepresentable {
@@ -39,65 +38,6 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
-    }
-}
-
-/// Speech to text for the composer. Runs on the device when the phone supports it.
-@Observable @MainActor
-final class Dictation {
-    var isRecording = false
-    var transcript = ""
-    @ObservationIgnored private let engine = AVAudioEngine()
-    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
-    @ObservationIgnored private var task: SFSpeechRecognitionTask?
-    @ObservationIgnored private let recognizer = SFSpeechRecognizer()
-
-    /// Returns a message to show the user if dictation can't start.
-    func start() async -> String? {
-        let speech = await withCheckedContinuation { c in SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) } }
-        guard speech == .authorized else { return "Allow speech recognition for Redstone in Settings to dictate." }
-        guard await AVAudioApplication.requestRecordPermission() else { return "Allow microphone access for Redstone in Settings to dictate." }
-        guard let recognizer, recognizer.isAvailable else { return "Speech recognition isn't available right now." }
-
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            let req = SFSpeechAudioBufferRecognitionRequest()
-            req.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }
-            request = req
-            let input = engine.inputNode
-            input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in req.append(buffer) }
-            engine.prepare()
-            try engine.start()
-            transcript = ""
-            isRecording = true
-            task = recognizer.recognitionTask(with: req) { [weak self] result, error in
-                Task { @MainActor in
-                    guard let self else { return }
-                    if let result { self.transcript = result.bestTranscription.formattedString }
-                    if error != nil || result?.isFinal == true { self.stop() }
-                }
-            }
-            return nil
-        } catch {
-            stop()
-            return "Couldn't start the microphone: \(error.localizedDescription)"
-        }
-    }
-
-    func stop() {
-        guard isRecording else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
-        task?.finish()
-        request = nil
-        task = nil
-        isRecording = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 

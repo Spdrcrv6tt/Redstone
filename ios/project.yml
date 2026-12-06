@@ -41,7 +41,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Redstone uses the microphone when you dictate a message or talk in Live.
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Redstone turns your speech into text on this iPhone when you dictate a message or talk in Live.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Redstone shows what you're saying on this iPhone while you talk in Live.
         INFOPLIST_KEY_NSCameraUsageDescription: Redstone uses the camera when you take a photo to send to a model.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Redstone saves images you create to your photo library when you ask it to.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO

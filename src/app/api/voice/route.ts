@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAuth } from "@/server/auth/guard";
-import { cleanTranscript, judgePause, retractMessage, truncateReply, turnDone } from "@/server/live";
+import { cleanDictation, cleanTranscript, judgePause, retractMessage, truncateReply, turnDone } from "@/server/live";
 import { parseSettings } from "@/server/settings";
 
 export const runtime = "nodejs";
@@ -13,6 +13,7 @@ const ID = /^[\w-]{8,64}$/;
  * - judge: NDJSON, first {p} (chance the user has finished), then {text} (clean transcript)
  * - turn: probability the user has finished speaking
  * - clean: the transcript cleaned up with the conversation as context
+ * - dictate: text dictated into the message box (the mic button), cleaned up the same way with the typed prompt
  * - truncate: cut an interrupted reply down to what was actually heard (or, with retract, take back
  *   the user message the reply answered, when the user wasn't done)
  */
@@ -55,6 +56,7 @@ export async function POST(req: NextRequest) {
     }
     if (b.action === "turn") return NextResponse.json(await turnDone(conversationId, settings, heard, req.signal));
     if (b.action === "clean") return NextResponse.json(await cleanTranscript(conversationId, settings, heard, req.signal));
+    if (b.action === "dictate") return NextResponse.json(await cleanDictation(conversationId, settings, heard, req.signal));
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });

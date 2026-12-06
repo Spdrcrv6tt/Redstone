@@ -18,6 +18,12 @@ const JUDGE_FALLBACK =
   "[Live voice check, not from the user] The user's last message is live speech-to-text and they have paused. On the first line write DONE if they have finished their turn, or WAIT if they are mid-thought. Then write a clean transcript of what they said.";
 const INTERRUPTED_FALLBACK =
   "They started talking over your last reply and cut it off, so they may only be getting started: choose DONE once they've said what they want, not just that you should stop.";
+const DICTATE_FALLBACK = `[Dictation check, not from the user] The user's last message is raw speech-to-text they dictated into the message box. They'll read it over and send it as their own typed message. Rewrite it as clean, accurate written text:
+- Fix words the recognizer got wrong, using the conversation so far for names, product names and technical terms.
+- Fix punctuation, capitalization, hyphens and apostrophes, and write numbers, dates, times, money and units the way a careful writer would. Start a new paragraph only where a long message clearly moves to a new subject.
+- Drop fillers (uh, um, "like" used as filler) and false starts they corrected.
+- Keep everything else in their own words and order. Don't answer it, summarize it, shorten it or add anything.
+Reply with only the text.`;
 const CLEAN_FALLBACK =
   "[Live voice check, not from the user] The user's last message is raw speech-to-text. Rewrite it as a clean transcript and reply with only that.";
 
@@ -27,7 +33,12 @@ interface LogProb {
   top_logprobs?: { token: string; logprob: number }[];
 }
 
-async function withPrefix(conversationId: string | null, settings: TurnSettings, heard: string, instruction: string) {
+/**
+ * The conversation's own prompt with `heard` as the next user message, then `instruction`. `spoken` picks the
+ * spoken-style prompt (Live); dictation uses the typed one, so it shares the cached prefix with the typed reply
+ * that follows it.
+ */
+async function withPrefix(conversationId: string | null, settings: TurnSettings, heard: string, instruction: string, spoken = true) {
   const model = await getModel(settings.model);
   if (!model) throw new Error(`The model "${settings.model}" isn't installed in Ollama.`);
   const history = conversationId ? store.getMessages(conversationId) : [];
@@ -36,7 +47,7 @@ async function withPrefix(conversationId: string | null, settings: TurnSettings,
   messages.push({ role: "user", content: heard });
   // The same memory snapshot as the reply, so the check and the reply share Ollama's cached prefix.
   const memories = memoryOn ? store.memorySnapshot(conversationId) : undefined;
-  const req = { ...settings, spoken: true, messages, memories };
+  const req = { ...settings, spoken, messages, memories };
   const tools = toolsFor(req, model);
   const p = preparePrompt(req, model, tools, null);
   return {
@@ -136,6 +147,22 @@ export async function cleanTranscript(conversationId: string | null, settings: T
   const data = await ollamaChat(body, signal);
   let text = (data.message?.content ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
   // A rewrite that grew or shrank a lot is an answer or a summary, not a transcript.
+  const sane = text && text.length <= heard.length * 1.5 + 40 && text.length >= heard.length * 0.4;
+  if (!sane) text = heard.trim();
+  return { text, changed: text !== heard.trim(), ms: Date.now() - started, promptTokens: data.prompt_eval_count };
+}
+
+/**
+ * Dictated text for the message box (the mic button), cleaned up with the conversation as context: recognizer
+ * errors in names and terms, punctuation, numbers, fillers. Falls back to what was heard if the rewrite grew or
+ * shrank a lot, which means the model answered or summarized it instead.
+ */
+export async function cleanDictation(conversationId: string | null, settings: TurnSettings, heard: string, signal?: AbortSignal) {
+  const started = Date.now();
+  const body = await withPrefix(conversationId, settings, heard, liveText("dictate-clean.md", DICTATE_FALLBACK), false);
+  body.options = { ...body.options, num_predict: Math.min(2400, Math.ceil(heard.length / 2) + 80) };
+  const data = await ollamaChat(body, signal);
+  let text = (data.message?.content ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
   const sane = text && text.length <= heard.length * 1.5 + 40 && text.length >= heard.length * 0.4;
   if (!sane) text = heard.trim();
   return { text, changed: text !== heard.trim(), ms: Date.now() - started, promptTokens: data.prompt_eval_count };

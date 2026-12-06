@@ -12,7 +12,6 @@ struct ComposerView: View {
     @Environment(SettingsStore.self) private var settings
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var dictation = Dictation()
-    @State private var dictationBase = ""
     @FocusState private var focused: Bool
     @Namespace private var glass
 
@@ -61,14 +60,14 @@ struct ComposerView: View {
         .fileImporter(isPresented: $composer.showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { addFiles(urls) }
         }
-        .onChange(of: dictation.transcript) { _, t in
-            if dictation.isRecording { composer.text = dictationBase.isEmpty ? t : dictationBase + " " + t }
+        .onChange(of: dictation.problem) { _, problem in
+            if let problem { composer.notice = problem }
         }
         .onChange(of: composer.focusTick) { _, _ in focused = true }
         .onChange(of: liveMode) { _, live in
             if live {
                 focused = false
-                dictation.stop()
+                dictation.cancel()
             }
         }
     }
@@ -163,20 +162,23 @@ struct ComposerView: View {
             Button {
                 if dictation.isRecording {
                     dictation.stop()
-                } else {
-                    dictationBase = composer.text.trimmed
-                    Task { if let problem = await dictation.start() { composer.notice = problem } }
+                } else if !dictation.isActive {
+                    // Whatever is typed stays, and the dictated text goes after it.
+                    let base = composer.text.trimmed
+                    let composer = composer
+                    Task {
+                        let problem = await dictation.start(api: chat.api, conversationId: chat.selectedId, settings: chat.dictationSettings()) { text in
+                            composer.text = base.isEmpty ? text : text.isEmpty ? base : base + " " + text
+                        }
+                        if let problem { composer.notice = problem }
+                    }
                 }
             } label: {
-                Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
-                    .font(.system(size: 18))
-                    .foregroundStyle(dictation.isRecording ? Look.ember : .secondary)
-                    .symbolEffect(.pulse, isActive: dictation.isRecording)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
+                DictationIcon(dictation: dictation)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+            .disabled(dictation.phase == .finishing)
+            .accessibilityLabel(dictation.buttonLabel)
         }
     }
 
@@ -306,7 +308,7 @@ struct ComposerView: View {
     // MARK: Actions
 
     private func submit() {
-        if dictation.isRecording { dictation.stop() }
+        dictation.cancel()
         // Put the keyboard away on send, so the reply has the screen.
         focused = false
         let text = composer.text

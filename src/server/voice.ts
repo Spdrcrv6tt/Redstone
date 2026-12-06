@@ -32,7 +32,7 @@ export function spokenVoice(): string {
   return configText("voice-spoken.md", "This is a live voice conversation. Your reply is read aloud, so answer briefly in plain spoken sentences with no Markdown.");
 }
 
-/** Live mode's turn check and transcript clean-up instructions. */
-export function liveText(name: "live-turn.md" | "live-clean.md" | "live-judge.md" | "live-judge-interrupted.md", fallback: string): string {
+/** Live mode's turn check and transcript clean-up instructions, and the mic button's dictation clean-up. */
+export function liveText(name: "live-turn.md" | "live-clean.md" | "live-judge.md" | "live-judge-interrupted.md" | "dictate-clean.md", fallback: string): string {
   return configText(name, fallback);
 }

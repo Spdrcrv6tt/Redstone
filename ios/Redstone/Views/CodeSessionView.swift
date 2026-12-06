@@ -497,8 +497,9 @@ struct CodeComposer: View {
     var enabled = true
     var send: (String) -> Void
     var stop: () -> Void
+    @Environment(\.api) private var api
+    @Environment(SettingsStore.self) private var settings
     @State private var dictation = Dictation()
-    @State private var dictationBase = ""
     @State private var notice: String?
     @State private var fieldID = 0
     @FocusState private var focused: Bool
@@ -526,8 +527,8 @@ struct CodeComposer: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
-        .onChange(of: dictation.transcript) { _, t in
-            if dictation.isRecording { text = dictationBase.isEmpty ? t : dictationBase + " " + t }
+        .onChange(of: dictation.problem) { _, problem in
+            if let problem { notice = problem }
         }
     }
 
@@ -574,20 +575,25 @@ struct CodeComposer: View {
         Button {
             if dictation.isRecording {
                 dictation.stop()
-            } else {
-                dictationBase = text.trimmed
-                Task { if let problem = await dictation.start() { notice = problem } }
+            } else if !dictation.isActive {
+                // Whatever is typed stays, and the dictated text goes after it. Code sessions aren't chats, so the
+                // clean-up runs on the default chat model without a conversation.
+                let base = text.trimmed
+                let binding = $text
+                let turn = settings.turnSettings(model: nil, modelName: settings.defaultModel)
+                Task {
+                    let problem = await dictation.start(api: api, conversationId: nil, settings: turn) { t in
+                        binding.wrappedValue = base.isEmpty ? t : t.isEmpty ? base : base + " " + t
+                    }
+                    if let problem { notice = problem }
+                }
             }
         } label: {
-            Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
-                .font(.system(size: 18))
-                .foregroundStyle(dictation.isRecording ? Look.ember : .secondary)
-                .symbolEffect(.pulse, isActive: dictation.isRecording)
-                .frame(width: 40, height: 40)
-                .contentShape(Circle())
+            DictationIcon(dictation: dictation)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Dictate")
+        .disabled(dictation.phase == .finishing)
+        .accessibilityLabel(dictation.buttonLabel)
     }
 
     private var actionButton: some View {
@@ -611,7 +617,7 @@ struct CodeComposer: View {
 
     private func primary() {
         if canSend {
-            if dictation.isRecording { dictation.stop() }
+            dictation.cancel()
             let message = text
             focused = false
             text = ""
