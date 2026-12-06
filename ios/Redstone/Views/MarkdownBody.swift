@@ -92,7 +92,8 @@ enum MarkdownBlocks {
 
     /// "[3]" -> a small source chip ("github") that opens the reply's third source, the way the Claude app
     /// marks its sources. A run like "[17][22]" becomes one chip, "marktechpost +1". Inline code is left alone.
-    static func linkCitations(_ block: String, sources: [Source]) -> String {
+    static func linkCitations(_ raw: String, sources: [Source]) -> String {
+        let block = dropUnsourced(raw, count: sources.count)
         guard !sources.isEmpty, block.contains("["), !block.hasPrefix("```"), !block.hasPrefix("~~~") else { return block }
         var out = ""
         var inCode = false
@@ -115,6 +116,35 @@ enum MarkdownBlocks {
                     continue
                 }
             }
+            out.append(c)
+            i = block.index(after: i)
+        }
+        return out
+    }
+
+    /// "[4]" with no source behind it, written the way citations are (after a space or punctuation), means the
+    /// reply cited without searching: dropped, with the space before it. One glued to a word (arr[3]) stays, and
+    /// so does a reference definition ("[1]: https://...").
+    static func dropUnsourced(_ block: String, count: Int) -> String {
+        guard block.contains("["), !block.hasPrefix("```"), !block.hasPrefix("~~~") else { return block }
+        var out = ""
+        var inCode = false
+        var justDropped = false
+        var i = block.startIndex
+        while i < block.endIndex {
+            let c = block[i]
+            if c == "`" { inCode.toggle() }
+            if !inCode, c == "[", let n = citation(in: block, at: i, count: 999), n.number > count,
+               n.end == block.endIndex || block[n.end] != ":" {
+                let glued = !justDropped && (out.last.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false)
+                if !glued {
+                    if out.last == " " { out.removeLast() }
+                    i = n.end
+                    justDropped = true
+                    continue
+                }
+            }
+            justDropped = false
             out.append(c)
             i = block.index(after: i)
         }

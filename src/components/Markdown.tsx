@@ -19,7 +19,8 @@ interface MdNode {
 
 /**
  * Turns "[3]" in prose into a citation link to the reply's third source. The space before a marker goes into the
- * link ("-sp"), so a marker with no source behind it (the model cited without searching) can vanish cleanly.
+ * link ("-sp"), so a marker with no source behind it (the model cited without searching) can vanish cleanly. One
+ * glued to a word ("-w", as in arr[3]) is probably not a citation, and stays as text when nothing matches it.
  */
 function remarkCitations() {
   return (tree: MdNode) => {
@@ -34,9 +35,11 @@ function remarkCitations() {
           while ((m = re.exec(child.value))) {
             let before = child.value.slice(last, m.index);
             const spaced = before.endsWith(" ");
+            const glued = /[\p{L}\p{N}_]$/u.test(before);
             if (spaced) before = before.slice(0, -1);
             if (before) out.push({ type: "text", value: before });
-            out.push({ type: "link", url: `#cite-${m[1]}${spaced ? "-sp" : ""}`, children: [{ type: "text", value: m[1] }] });
+            const url = `#cite-${m[1]}${spaced ? "-sp" : ""}${glued ? "-w" : ""}`;
+            out.push({ type: "link", url, children: [{ type: "text", value: m[1] }] });
             last = m.index + m[0].length;
           }
           if (last < child.value.length) out.push({ type: "text", value: child.value.slice(last) });
@@ -53,12 +56,12 @@ function remarkCitations() {
 
 function Anchor({ href, children }: { href?: string; children?: React.ReactNode }) {
   const sources = useContext(SourcesContext);
-  const cite = href ? /^#cite-(\d+)(-sp)?$/.exec(href) : null;
+  const cite = href ? /^#cite-(\d+)(-sp)?(-w)?$/.exec(href) : null;
   if (cite) {
     const n = Number(cite[1]);
     const src = sources[n - 1];
-    // No such source: the reply cited without searching, or past its results. Show nothing.
-    if (!src) return null;
+    // No such source: glued to a word, it's text (arr[3]); otherwise the reply cited without searching. Show nothing.
+    if (!src) return cite[3] ? <>[{n}]</> : null;
     let host = "";
     try {
       host = new URL(src.url).hostname.replace(/^www\./, "");
