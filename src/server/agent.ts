@@ -161,12 +161,13 @@ const CLAIMS_MEMORY =
 /** The user's message talks about themselves; if nothing was saved, it gets a second look. */
 const ABOUT_SELF = /\b(i|me|my|mine|myself|we|our|ours|us)\b/i;
 
-const MEMORY_CHECK_CLAIMED =
-  "[Memory check, not from the user] Your reply says you saved, noted or will remember something, but you didn't call remember, so nothing was saved. If the user shared a lasting fact or preference, call remember for it now (or update_memory or forget). If there's nothing to save, reply with just OK.";
-
-/** The user's message is quoted in the check, so the model judges that message and not the check itself. */
-const memoryCheck = (userText: string) =>
-  `[Memory check, not from the user] The user's last message was:\n"""\n${userText.length > 2000 ? `${userText.slice(0, 2000)}...` : userText}\n"""\nDoes it tell you something about them that will still matter a month from now (who they are, their work or school, where they live, family, pets, tools, projects, goals, tastes, or how they want answers) that isn't saved yet? If so, call remember for each such fact now, or update_memory if it changes a saved one. One-off plans, moods, questions, other people's details, secrets, and text they asked you to translate or edit don't count. If there's nothing to save, reply with just OK.`;
+/**
+ * The follow-up check. The user's message is quoted, so the model judges that message and not the check itself.
+ * A reply that only says "I'll remember" gets the same careful question: pressed to save, the model once made up
+ * a fact ("The user's sister's name is Sam") for a message that held none.
+ */
+const memoryCheck = (userText: string, claimed: boolean) =>
+  `[Memory check, not from the user] ${claimed ? "Your reply talks about saving or remembering something, but no memory tool ran. " : ""}The user's last message was:\n"""\n${userText.length > 2000 ? `${userText.slice(0, 2000)}...` : userText}\n"""\nDoes the message itself tell you something about them that will still matter a month from now (who they are, their work or school, where they live, family, pets, tools, projects, goals, tastes, or how they want answers) that isn't saved yet? If so, call remember for each such fact now, ${claimed ? "or update_memory or forget if that's what they asked" : "or update_memory if it changes a saved one"}. Save only what the message actually says; never guess or fill in a detail. One-off plans, moods, questions, other people's details, secrets, instructions meant only for this chat, and text they asked you to translate or edit don't count. If there's nothing to save, reply with just OK.`;
 
 export type ToolName = keyof typeof TOOL_DEFS;
 
@@ -225,7 +226,7 @@ export const memoryRules = (name: string) => `Memory:
 You have a memory that carries over between chats: the saved memories listed at the end of this section. Every new chat starts with them. You can't see earlier chats themselves, only this list.
 
 Call remember in the same reply, before you answer, whenever the user's message:
-- asks you to remember, note, save or keep something in mind, or says how you should work "from now on", "going forward", "always" or "never". Always save these, even small ones.
+- asks you to remember, note, save or keep something in mind, or says how you should work "from now on", "going forward", "always" or "never". Always save these, even small ones, unless the instruction is only for this chat ("in this chat", "for the rest of this chat", a game, a practice session): follow those here without saving them, and save the lasting fact behind one if there is one ("${name} is learning Spanish").
 - tells you a lasting fact about themselves: their name, job, school, company or role, where they live, family and pets, their computer, tools, languages or stack, a project they're working on, a goal, a skill, or something they like or dislike.
 - corrects you, or says how they want answers (shorter, more detail, a format, units, tone, language).
 Lasting means it will still be true and useful a month from now. A fact mentioned in passing inside a bigger request counts: save it, then do what they asked. Check every message for these, not just the first one: people often share them in a follow-up, while adding context or answering your question.
@@ -235,7 +236,7 @@ Don't save: one-off tasks and what they're doing today, the questions they ask, 
 Writing a memory: one fact per call, one short third-person sentence, specific, with the user's name if you know it. Write the fact as it stands now, not its history. "${name} prefers metric units." "${name} runs a small bakery in Austin and builds its website in Next.js."
 When a new fact changes a saved one (they moved, switched jobs, changed their mind), call update_memory on that id instead of saving another. When they ask you to forget something, call forget on its id and save nothing in its place unless they ask.
 Only the remember tool saves anything; writing that you saved or noted something does nothing. So never say you've noted or will remember something ("got it", "noted", "I'll keep that in mind") unless you called remember in that same reply. After calling it, don't mention it; the app shows the user what was saved. Just answer.
-Before you answer, check the list for anything that changes the answer (a diet, a place, their tools, units, how they like answers) and follow it from your first word. Use what you remember without making a show of it ("as I recall"). Leave out memories that have nothing to do with the question. Memories marked "added by the user" are in their own words, so "I" there means the user.`;
+Before you answer, check the list for anything that changes the answer (a diet, a place, their tools, units, how they like answers) and follow it from your first word. A preference about how to answer (length, format, language, what to call them) holds for every reply, not just the first one after it was set. Use what you remember without making a show of it ("as I recall"). Leave out memories that have nothing to do with the question. Memories marked "added by the user" are in their own words, so "I" there means the user.`;
 
 function memoryPrompt(memories: MemoryEntry[], name: string): string {
   const fmt = (t: number) => new Date(t).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
@@ -456,7 +457,7 @@ export async function runChat(req: ChatRequest, emit: Emit, signal: AbortSignal)
     let note = "";
     const body = {
       model: req.model,
-      messages: [...messages, { role: "assistant", content: reply }, { role: "user", content: claimed ? MEMORY_CHECK_CLAIMED : memoryCheck(lastUser?.content ?? "") }],
+      messages: [...messages, { role: "assistant", content: reply }, { role: "user", content: memoryCheck(lastUser?.content ?? "", claimed) }],
       keep_alive: config.keepAlive,
       options: { ...options, num_predict: 600 },
       ...(model.capabilities.includes("thinking") ? { think: false } : {}),

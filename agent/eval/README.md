@@ -5,6 +5,7 @@
 | `chat_eval.py` | Redstone chat's accuracy with and without `run_python`: 20 questions with answer keys checked by script (code tracing, arithmetic, probability, logic, honesty, a control), and the grader. | `python -X utf8 chat_eval.py selftest`, `... prompts`, `... grade results.jsonl` (`-X utf8` on Windows: the prompts contain `×`, `−`, `²`) |
 | `chat_eval_run.py` | Sends `chat_eval.py`'s prompts through the real chat turn endpoint (`POST /api/conversations/<id>/turns`, a fresh conversation per turn), in two conditions (`baseline`: run_python off, `tools`: on), and writes `results.jsonl`. Also records speed per turn (first token, first answer word, tokens/s, the memory check's time) and any memory saves; `--memory on` (the default, as in the apps) clears memory before every turn. Resumes where it stopped. | See below. |
 | `memory_eval.py` | Saved memory in chat: 46 scenarios, each from a known memory list, graded on the list afterwards. Does the model save facts asked for outright, mentioned in passing or shared in a follow-up; save nothing from trivia, one-off tasks, translations or secrets; update, forget and avoid duplicates; and use memories without dragging in unrelated ones. Also flags "noted" talk with no save, and saves that only the server's follow-up check caught. | Against a test server (below; it clears memory before every scenario): `python -X utf8 memory_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 2 --out memory.jsonl`, then `... grade memory.jsonl` |
+| `conversation_eval.py` | Holding a conversation: 29 scripted chats, 104 turns, graded by script. Recall within a chat (names, dates, numbers, a pasted memo, a correction, a running total, pronouns, "the second one", a 13-turn chat), instructions that must hold for later turns (length, Spanish, no lists, a nickname) and must not be saved for good when meant for one chat, small talk, bad news, pushback, a detour, a guessing game, not inventing things, and memory across chats. Records speed per turn. | Against a test server (it clears memory before every chat): `python -X utf8 conversation_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 2 --out conv.jsonl`, then `... grade conv.jsonl`; `... show conv.jsonl social_grief` prints a chat to read |
 | `code_suite.py` | Redstone Code (the agent host): 22 tasks in fresh copies of `code_suite_templates/`, each checked by script (bug fixes, a server with tests, refactors, CAD, a PDF, refusing secrets, web search...). | Against a test agent host; see its docstring. Rounds go to `runs/`. |
 
 ## Running the chat eval without touching the real chat list
@@ -49,3 +50,26 @@ ended on its own (no length cutoffs). The memory check ran on 24 of 120 turns (q
 took 1.0 to 1.4 s after the reply, and saved nothing: no false saves from eval questions. The morning run was slower
 across the board, even on items memory doesn't touch, so the speed difference is most likely other load on the PC
 that morning, not code.
+
+## Conversation eval results (Dec 5, 2026, qwen4:35b-a3b-64k, think high, 2 runs, 208 turns each)
+
+| Version | Recall | Instructions | Social | Memory across chats | Total |
+|---|---|---|---|---|---|
+| Memory as deployed Dec 5 | 20/20 | 1/8 | 11/14 | 14/16 | 46/58 |
+| With the fixes below (`conversation-results.jsonl`) | 20/20 | 3/8 | 13/14 | 14/16 | 50/58 |
+
+Fixes: the follow-up check after a reply that only said "I'll remember" made up a fact once ("The user's sister's
+name is Sam"); it now gets the same quoted, careful question as the other check. Instructions meant for one chat
+("for the rest of this chat, under 40 words") were saved for good; the rules now say to follow those without saving
+them. The memory eval scored 92/92 with these rules.
+
+Still missing: a nickname ("call me Captain") is used once and then dropped; a saved "short answers" preference cuts a
+DNS explanation from about 280 words to about 190, not to a few sentences (a line telling the model that the user's
+wishes beat the style defaults made no difference and was taken out); "from now on, reply only in Spanish" while
+practicing is saved for good, which is arguable. The model keeps no hidden state between turns (its thinking isn't
+sent back), so in a guessing game it improvises consistent hints and picks a number at the end; it usually admits
+this when asked.
+
+Speed in conversation: median reply 3.0 s, first token 0.34 s, first answer word 1.05 s, about 105 tokens/s. In the
+13-turn chat the prompt grows from about 4,500 to 6,500 tokens and the first token still comes in 0.35 to 0.5 s
+(Ollama reuses the cached prefix).
