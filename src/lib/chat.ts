@@ -36,7 +36,7 @@ interface ChatState {
   refreshModels: () => Promise<void>;
   refreshList: () => Promise<void>;
   /** Catch up after the page was hidden or offline: the chat list, the open chat, and a reply still being written. */
-  resume: () => Promise<void>;
+  resume: () => Promise<boolean>;
   newChat: () => void;
   open: (id: string) => Promise<void>;
   setModel: (model: string) => void;
@@ -87,12 +87,14 @@ export const useChat = create<ChatState>()((set, get) => {
     };
   }
 
-  async function reloadMessages(conversationId: string) {
-    if (get().activeId !== conversationId) return;
+  /** Reloads the open chat's messages; false when that didn't happen (another chat is open, or the fetch failed). */
+  async function reloadMessages(conversationId: string): Promise<boolean> {
+    if (get().activeId !== conversationId) return false;
     const data = await api.conversation(conversationId).catch(() => null);
-    if (!data || get().activeId !== conversationId) return;
+    if (!data || get().activeId !== conversationId) return false;
     const liveId = get().live?.message.id;
     set({ messages: data.messages.filter((m) => m.id !== liveId) });
+    return true;
   }
 
   function upsertMeta(meta: ConversationSummary) {
@@ -121,11 +123,14 @@ export const useChat = create<ChatState>()((set, get) => {
       set({ live: { ...live, message: m } });
     };
     const ac = viewing;
+    let stream: Response | null = res;
+    let ended = false;
 
-    for (let attempt = 0; attempt < 6; attempt++) {
-      let ended = false;
+    // Reconnects back off up to 4 s apart, about 25 s in all; any progress starts the count again.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const seen = index;
       try {
-        for await (const ev of readNdjson<TurnEvent>(res)) {
+        for await (const ev of stream ? readNdjson<TurnEvent>(stream) : ([] as TurnEvent[])) {
           if (ac?.signal.aborted) return;
           index++;
           if (ev.t === "turn") {
@@ -158,19 +163,34 @@ export const useChat = create<ChatState>()((set, get) => {
       }
       if (ended || ac?.signal.aborted) break;
       if (!turnId) break;
-      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-      try {
-        res = await openTurnStream(`/api/turns/${turnId}?from=${index}`, { signal: ac?.signal });
-      } catch {
-        break;
-      }
+      if (index > seen) attempt = 0;
+      await new Promise((r) => setTimeout(r, Math.min(800 * (attempt + 1), 4000)));
+      if (ac?.signal.aborted) return;
+      // Offline, the request itself fails: keep trying instead of giving up on the first miss.
+      stream = await openTurnStream(`/api/turns/${turnId}?from=${index}`, { signal: ac?.signal }).catch(() => null);
     }
 
     if (ac?.signal.aborted) return;
+    const partial = ended ? null : get().live?.message;
     set({ live: null });
-    upsertMeta({ ...(get().metas.find((m) => m.id === conversationId) ?? ({} as ConversationSummary)), activeTurn: null, updatedAt: Date.now() });
-    await reloadMessages(conversationId);
+    if (ended) upsertMeta({ ...(get().metas.find((m) => m.id === conversationId) ?? ({} as ConversationSummary)), activeTurn: null, updatedAt: Date.now() });
+    const fresh = await reloadMessages(conversationId);
+    if (!ended) {
+      // Gave up before the turn ended (the server is out of reach): keep what arrived on screen, and keep trying.
+      const { messages, activeId } = get();
+      if (!fresh && partial && activeId === conversationId && !messages.some((m) => m.id === partial.id)) set({ messages: [...messages, partial] });
+      void catchUp(conversationId);
+    }
     void api.models().then((d) => set({ loadedModels: d.loaded })).catch(() => undefined);
+  }
+
+  /** After the stream gave up: try to catch up (resume) with growing gaps, for about four minutes. */
+  async function catchUp(conversationId: string) {
+    for (const delay of [2000, 4000, 8000, 15000, 30000, 30000, 60000, 60000]) {
+      await new Promise((r) => setTimeout(r, delay));
+      if (get().activeId !== conversationId || get().live) return;
+      if (await get().resume()) return;
+    }
   }
 
   async function startTurn(conversationId: string, action: TurnAction, model = currentModel()) {
@@ -233,16 +253,19 @@ export const useChat = create<ChatState>()((set, get) => {
       const list = await api.conversations().catch(() => null);
       if (list && get().sendTick === tick) set({ metas: list.conversations });
       const id = get().activeId;
-      if (!id || get().live || get().loadingConversation) return;
+      if (!id || get().live || get().loadingConversation) return !!list;
       const data = await api.conversation(id).catch(() => null);
-      if (!data || get().activeId !== id || get().live || get().sendTick !== tick) return;
+      if (!data) return false;
+      if (get().activeId !== id || get().live || get().sendTick !== tick) return true;
       set({ messages: data.messages });
       if (data.activeTurn) {
         viewing?.abort();
         viewing = new AbortController();
         const res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: viewing.signal }).catch(() => null);
-        if (res && get().activeId === id) void consume(res, id, 0);
+        if (!res) return false;
+        if (get().activeId === id) void consume(res, id, 0);
       }
+      return true;
     },
 
     newChat() {
