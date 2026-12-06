@@ -620,6 +620,10 @@ class Reply:
                     first = False
                 if t == "done":
                     self.generated = True
+                    # The reply's text is final (the server may still be checking memory): speak the last sentence now.
+                    if not self.interrupted:
+                        for sentence in seg.flush():
+                            await self.queue.put(sentence)
                 if t == "turn":
                     self.turn_id = e.get("turnId")
                     self.message_id = (e.get("assistant") or {}).get("id")
