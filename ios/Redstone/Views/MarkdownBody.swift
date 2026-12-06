@@ -99,7 +99,8 @@ enum MarkdownBlocks {
         var i = block.startIndex
         while i < block.endIndex {
             let c = block[i]
-            if c == "`", let end = codeSpanEnd(in: block, at: i) {
+            if c == "`" {
+                let end = codeSkip(in: block, at: i)
                 out += block[i..<end]
                 i = end
                 continue
@@ -137,22 +138,23 @@ enum MarkdownBlocks {
         var i = block.startIndex
         while i < block.endIndex {
             let c = block[i]
-            if c == "`", let end = codeSpanEnd(in: block, at: i) {
+            if c == "`" {
+                let end = codeSkip(in: block, at: i)
                 out += block[i..<end]
                 i = end
                 justDropped = false
                 continue
             }
-            if c == "[", let n = citation(in: block, at: i, count: 999), n.number > count,
-               n.end == block.endIndex || block[n.end] != ":" {
+            if c == "[", let n = citation(in: block, at: i, count: 999), n.end == block.endIndex || block[n.end] != ":" {
                 let glued = i == gluedEnd || (!justDropped && (out.last.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false))
-                if !glued {
+                if glued {
+                    gluedEnd = n.end
+                } else if n.number > count {
                     if out.last == " " { out.removeLast() }
                     i = n.end
                     justDropped = true
                     continue
                 }
-                gluedEnd = n.end
             }
             justDropped = false
             out.append(c)
@@ -161,21 +163,22 @@ enum MarkdownBlocks {
         return out
     }
 
-    /// The index just past the code span opening at `start` (a run of backticks, closed by a run of the same
-    /// length), or nil when it never closes.
-    static func codeSpanEnd(in block: String, at start: String.Index) -> String.Index? {
+    /// Where text starting with backticks at `start` stops being code: just past the closing run of as many
+    /// backticks; at the end of the block for a fence that never closes (three or more, as while it streams, or
+    /// inside a list item); just past the run when a shorter run never closes (then it's literal backticks).
+    static func codeSkip(in block: String, at start: String.Index) -> String.Index {
         var runEnd = start
         while runEnd < block.endIndex, block[runEnd] == "`" { runEnd = block.index(after: runEnd) }
-        let run = block[start..<runEnd]
+        let length = block.distance(from: start, to: runEnd)
         var j = runEnd
         while j < block.endIndex {
             guard block[j] == "`" else { j = block.index(after: j); continue }
             var k = j
             while k < block.endIndex, block[k] == "`" { k = block.index(after: k) }
-            if block.distance(from: j, to: k) == run.count { return k }
+            if block.distance(from: j, to: k) == length { return k }
             j = k
         }
-        return nil
+        return length >= 3 ? block.endIndex : runEnd
     }
 
     /// A citation "[n]" starting at `start` (not a markdown link), with the index just past it.

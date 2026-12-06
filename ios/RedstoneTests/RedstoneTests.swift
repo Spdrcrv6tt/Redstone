@@ -97,12 +97,18 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(MarkdownBlocks.linkCitations("Cell m[2][3] is set.", sources: []), "Cell m[2][3] is set.", "a glued run stays whole")
         XCTAssertEqual(MarkdownBlocks.linkCitations("Try ``a [5]`` and ``b`c [6]``.", sources: []), "Try ``a [5]`` and ``b`c [6]``.", "double-backtick code is left alone")
         XCTAssertEqual(MarkdownBlocks.linkCitations("Index [0] stays.", sources: []), "Index [0] stays.")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("1. Run:\n   ```python\n   x = [3]", sources: []), "1. Run:\n   ```python\n   x = [3]", "an unclosed fence in a list stays code")
+        XCTAssertEqual(MarkdownBlocks.linkCitations("Type `` then `arr[4]` [5].", sources: []), "Type `` then `arr[4]`.", "an unclosed `` is literal and doesn't pair later")
+        XCTAssertEqual(MarkdownBlocks.dropUnsourced("Cell m[2][5] is set.", count: 3), "Cell m[2][5] is set.", "a glued run stays whole when its first index has a source")
     }
 
     func testCitationsSkipCodeSpans() {
         let sources = [Source(title: "A", url: "https://a.com/x", snippet: "")]
         let out = MarkdownBlocks.linkCitations("See ``x [1]`` and [1].", sources: sources)
         XCTAssertTrue(out.hasPrefix("See ``x [1]`` and [\u{00A0}a"), out)
+        let five = (1...5).map { Source(title: "S\($0)", url: "https://s\($0).com/x", snippet: "") }
+        let typed = MarkdownBlocks.linkCitations("Type `` then `arr[4]` [5].", sources: five)
+        XCTAssertTrue(typed.hasPrefix("Type `` then `arr[4]` [\u{00A0}s5"), typed)
     }
 
     func testOpenMarkersCloseWhileStreaming() {
