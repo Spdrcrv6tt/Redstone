@@ -49,6 +49,8 @@ interface ChatState {
   remove: (id: string) => Promise<void>;
   removeAll: () => Promise<void>;
   clearError: () => void;
+  /** The settings a typed turn would use now (the mic button's clean-up shares the reply's cached prompt). */
+  turnSettings: () => TurnSettings;
 }
 
 const uid = () => crypto.randomUUID();
@@ -282,6 +284,9 @@ export const useChat = create<ChatState>()((set, get) => {
       }
     },
 
+    turnSettings() {
+      return settingsFor(currentModel());
+    },
     stop() {
       const live = get().live;
       if (live) void api.stopTurn(live.turnId).catch(() => undefined);

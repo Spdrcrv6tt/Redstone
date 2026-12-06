@@ -746,6 +746,43 @@ body {
   padding: 4px 8px 8px;
   flex-wrap: wrap;
 }
+/* Dictation in place of the text box: the words as they're heard, then cancel, a live wave, the time and done. */
+.dictation-text {
+  font-size: var(--fontSizeBase400);
+  line-height: 1.5;
+  padding: 12px 14px 4px;
+  min-height: 48px;
+  max-height: 190px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dictation-tail {
+  color: var(--colorNeutralForeground3);
+}
+.dictation-listening {
+  display: inline-block;
+  vertical-align: top;
+}
+.dictation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 8px;
+}
+.dictation-wave {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  color: var(--colorNeutralForeground2);
+}
+.dictation-clock {
+  font-variant-numeric: tabular-nums;
+  color: var(--colorNeutralForeground3);
+  font-size: var(--fontSizeBase300);
+  min-width: 34px;
+  text-align: right;
+}
 .picker-button {
   max-width: 240px;
 }

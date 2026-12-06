@@ -1,7 +1,8 @@
 // Redstone production server: Next.js plus the Live voice socket.
 //
 // Next route handlers can't take WebSocket upgrades, so this wraps Next in a plain Node server. Upgrades to
-// /api/voice/live (Live mode) and /api/voice/dictate (the mic button) are authenticated with the same token as the API and piped to the voice worker
+// /api/voice/live (Live mode) and /api/voice/dictate (the mic button) are authenticated like the API (bearer token, or the
+// web app's cookie from a page on this site) and piped to the voice worker
 // (voice/worker.py), which this process starts, watches and restarts. Everything else goes to Next.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -137,6 +138,25 @@ async function authorized(authorization) {
   }
 }
 
+/**
+ * The credentials for an upgrade: the app's Authorization header, or else the web app's session cookie, taken only
+ * when the page that opened the socket is on this same site (browsers always send Origin on a WebSocket request,
+ * and a page elsewhere can't make it match).
+ */
+function upgradeAuth(req) {
+  if (req.headers.authorization) return req.headers.authorization;
+  let sameSite = false;
+  try {
+    sameSite = !!req.headers.host && new URL(req.headers.origin ?? "").host === req.headers.host;
+  } catch {
+    /* no or bad Origin */
+  }
+  if (!sameSite) return null;
+  const m = (req.headers.cookie ?? "").match(/(?:^|;\s*)redstone_session=([^;]+)/);
+  const token = m ? decodeURIComponent(m[1]) : "";
+  return /^[\w.~+/=-]+$/.test(token) ? `Bearer ${token}` : null;
+}
+
 function refuse(socket, status, text) {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
@@ -146,7 +166,8 @@ async function upgrade(req, socket, head) {
   const url = new URL(req.url ?? "/", "http://localhost");
   const target = url.pathname === LIVE_PATH ? "/live" : url.pathname === DICTATE_PATH ? "/dictate" : null;
   if (!target) return socket.destroy();
-  if (!(await authorized(req.headers.authorization))) return refuse(socket, 401, "Unauthorized");
+  const auth = upgradeAuth(req);
+  if (!(await authorized(auth))) return refuse(socket, 401, "Unauthorized");
   if (!voicePort) return refuse(socket, 503, "Service Unavailable");
 
   const upstream = net.connect(voicePort, "127.0.0.1");
@@ -155,10 +176,11 @@ async function upgrade(req, socket, head) {
     socket.destroy();
   });
   upstream.on("connect", () => {
-    const lines = [`GET ${target} HTTP/1.1`, `Host: 127.0.0.1:${voicePort}`, `X-Redstone-Voice-Key: ${voiceKey}`];
+    // The worker calls the API back as the user with this header, so a cookie becomes a bearer token here.
+    const lines = [`GET ${target} HTTP/1.1`, `Host: 127.0.0.1:${voicePort}`, `X-Redstone-Voice-Key: ${voiceKey}`, `Authorization: ${auth}`];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
       const name = req.rawHeaders[i];
-      if (/^(host|x-redstone-voice-key)$/i.test(name)) continue;
+      if (/^(host|x-redstone-voice-key|authorization|cookie)$/i.test(name)) continue;
       lines.push(`${name}: ${req.rawHeaders[i + 1]}`);
     }
     upstream.write(lines.join("\r\n") + "\r\n\r\n");

@@ -26,12 +26,15 @@ import {
   FolderRegular,
   ImageRegular,
   ImageSparkleRegular,
+  MicRegular,
   StopFilled,
 } from "@fluentui/react-icons";
 import { useChat, useCurrentModel } from "@/lib/chat";
 import { useSettings } from "@/lib/settings";
 import { useUi } from "@/lib/ui";
 import { formatBytes, processFiles, type PendingAttachment } from "@/lib/attachments";
+import { appendDictation, DictationError, useDictation } from "@/lib/dictation";
+import { DictationView } from "./DictationView";
 import { ModelPicker, ReasoningPicker, ToolsPicker } from "./ModelPicker";
 import { TOASTER_ID } from "./Providers";
 import type { ImageAspect, ImageQuality } from "@/lib/types";
@@ -59,6 +62,9 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   const imageMode = useUi((u) => u.imageMode);
   const setImageMode = useUi((u) => u.setImageMode);
   const { dispatchToast } = useToastController(TOASTER_ID);
+  const dictating = useDictation((s) => s.active);
+  const startDictation = useDictation((s) => s.start);
+  const [dictationBase, setDictationBase] = useState("");
 
   // The parent keys this component by conversation, so each chat keeps its own draft.
   const key = activeId ?? "new";
@@ -100,6 +106,30 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
     filesRef.current = files;
   }, [files]);
   useEffect(() => () => filesRef.current.forEach((f) => f.previewUrl && URL.revokeObjectURL(f.previewUrl)), []);
+  // Leaving this chat drops a dictation in progress.
+  useEffect(() => () => useDictation.getState().cancel(), []);
+
+  const dictate = async () => {
+    setDictationBase(text);
+    try {
+      await startDictation({
+        conversationId: activeId,
+        settings: useChat.getState().turnSettings(),
+        onFinal: (heard) => {
+          setText((current) => appendDictation(current, heard));
+          requestAnimationFrame(() => area.current?.focus());
+        },
+      });
+    } catch (e) {
+      dispatchToast(
+        <Toast>
+          <ToastTitle>Couldn’t start dictation</ToastTitle>
+          <ToastBody>{e instanceof DictationError ? e.message : "Something went wrong with the microphone."}</ToastBody>
+        </Toast>,
+        { intent: "error" }
+      );
+    }
+  };
 
   const addFiles = useCallback(
     async (list: File[]) => {
@@ -200,107 +230,116 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
             ))}
           </div>
         )}
-        <textarea
-          ref={area}
-          className="composer-input"
-          rows={1}
-          value={text}
-          placeholder={imageMode ? "Describe the image to create" : `Message ${model?.name ?? "the model"}`}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={(e) => {
-            const pasted = Array.from(e.clipboardData.files);
-            if (pasted.length) {
-              e.preventDefault();
-              void addFiles(pasted);
-            }
-          }}
-          aria-label="Message"
-        />
-        <div className="composer-bar">
-          {!imageMode && (
-            <Menu positioning="above-start">
-              <MenuTrigger disableButtonEnhancement>
-                <Tooltip content="Attach files or a folder" relationship="label">
-                  <Button appearance="subtle" size="small" icon={<AttachRegular />} />
-                </Tooltip>
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  <MenuItem icon={<DocumentRegular />} onClick={() => filePicker.current?.click()}>
-                    Files and images
-                  </MenuItem>
-                  <MenuItem icon={<FolderRegular />} onClick={() => folderPicker.current?.click()}>
-                    A code folder
-                  </MenuItem>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          )}
-          {imageMode ? (
-            <Menu
-              checkedValues={{ quality: [imageQuality], aspect: [imageAspect] }}
-              onCheckedValueChange={(_, d) => {
-                if (d.name === "quality") update({ imageQuality: d.checkedItems[0] as ImageQuality });
-                if (d.name === "aspect") update({ imageAspect: d.checkedItems[0] as ImageAspect });
+        {dictating ? (
+          <DictationView base={dictationBase} />
+        ) : (
+          <>
+            <textarea
+              ref={area}
+              className="composer-input"
+              rows={1}
+              value={text}
+              placeholder={imageMode ? "Describe the image to create" : `Message ${model?.name ?? "the model"}`}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={onKeyDown}
+              onPaste={(e) => {
+                const pasted = Array.from(e.clipboardData.files);
+                if (pasted.length) {
+                  e.preventDefault();
+                  void addFiles(pasted);
+                }
               }}
-              positioning="above-start"
-            >
-              <MenuTrigger disableButtonEnhancement>
-                <Button appearance="subtle" size="small" icon={<ImageRegular />}>
-                  {imageQuality === "photo" ? "Photo" : "Fast"}, {ASPECTS.find((a) => a[0] === imageAspect)?.[1]}
-                </Button>
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  <MenuGroup>
-                    <MenuGroupHeader>Model</MenuGroupHeader>
-                    <MenuItemRadio name="quality" value="photo" secondaryContent="about 2 min">
-                      Photo (Z-Image base)
-                    </MenuItemRadio>
-                    <MenuItemRadio name="quality" value="fast" secondaryContent="about 1 min">
-                      Fast (Z-Image turbo)
-                    </MenuItemRadio>
-                  </MenuGroup>
-                  <MenuDivider />
-                  <MenuGroup>
-                    <MenuGroupHeader>Shape</MenuGroupHeader>
-                    {ASPECTS.map(([v, label]) => (
-                      <MenuItemRadio key={v} name="aspect" value={v}>
-                        {label}
-                      </MenuItemRadio>
-                    ))}
-                  </MenuGroup>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          ) : (
-            <>
-              <ModelPicker />
-              <ReasoningPicker />
-              <ToolsPicker />
-            </>
-          )}
-          <span className="code-spacer" />
-          <Tooltip content={imageMode ? "Back to chat" : "Create an image"} relationship="label">
-            <Button
-              appearance={imageMode ? "secondary" : "subtle"}
-              size="small"
-              icon={<ImageSparkleRegular />}
-              onClick={() => setImageMode(!imageMode)}
-              aria-pressed={imageMode}
+              aria-label="Message"
             />
-          </Tooltip>
-          {live ? (
-            <Tooltip content="Stop (Esc)" relationship="label">
-              <Button appearance="primary" shape="circular" icon={<StopFilled />} onClick={stop} />
-            </Tooltip>
-          ) : (
-            <Tooltip content={imageMode ? "Create image" : sendOnEnter ? "Send (Enter)" : "Send (Ctrl+Enter)"} relationship="label">
-              <Button appearance="primary" shape="circular" icon={<ArrowUpFilled />} disabled={!canSend} onClick={submit} />
-            </Tooltip>
-          )}
-        </div>
+            <div className="composer-bar">
+              {!imageMode && (
+                <Menu positioning="above-start">
+                  <MenuTrigger disableButtonEnhancement>
+                    <Tooltip content="Attach files or a folder" relationship="label">
+                      <Button appearance="subtle" size="small" icon={<AttachRegular />} />
+                    </Tooltip>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <MenuItem icon={<DocumentRegular />} onClick={() => filePicker.current?.click()}>
+                        Files and images
+                      </MenuItem>
+                      <MenuItem icon={<FolderRegular />} onClick={() => folderPicker.current?.click()}>
+                        A code folder
+                      </MenuItem>
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+              )}
+              {imageMode ? (
+                <Menu
+                  checkedValues={{ quality: [imageQuality], aspect: [imageAspect] }}
+                  onCheckedValueChange={(_, d) => {
+                    if (d.name === "quality") update({ imageQuality: d.checkedItems[0] as ImageQuality });
+                    if (d.name === "aspect") update({ imageAspect: d.checkedItems[0] as ImageAspect });
+                  }}
+                  positioning="above-start"
+                >
+                  <MenuTrigger disableButtonEnhancement>
+                    <Button appearance="subtle" size="small" icon={<ImageRegular />}>
+                      {imageQuality === "photo" ? "Photo" : "Fast"}, {ASPECTS.find((a) => a[0] === imageAspect)?.[1]}
+                    </Button>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <MenuGroup>
+                        <MenuGroupHeader>Model</MenuGroupHeader>
+                        <MenuItemRadio name="quality" value="photo" secondaryContent="about 2 min">
+                          Photo (Z-Image base)
+                        </MenuItemRadio>
+                        <MenuItemRadio name="quality" value="fast" secondaryContent="about 1 min">
+                          Fast (Z-Image turbo)
+                        </MenuItemRadio>
+                      </MenuGroup>
+                      <MenuDivider />
+                      <MenuGroup>
+                        <MenuGroupHeader>Shape</MenuGroupHeader>
+                        {ASPECTS.map(([v, label]) => (
+                          <MenuItemRadio key={v} name="aspect" value={v}>
+                            {label}
+                          </MenuItemRadio>
+                        ))}
+                      </MenuGroup>
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+              ) : (
+                <>
+                  <ModelPicker />
+                  <ReasoningPicker />
+                  <ToolsPicker />
+                </>
+              )}
+              <span className="code-spacer" />
+              <Tooltip content={imageMode ? "Back to chat" : "Create an image"} relationship="label">
+                <Button
+                  appearance={imageMode ? "secondary" : "subtle"}
+                  size="small"
+                  icon={<ImageSparkleRegular />}
+                  onClick={() => setImageMode(!imageMode)}
+                  aria-pressed={imageMode}
+                />
+              </Tooltip>
+              <Tooltip content="Dictate" relationship="label">
+                <Button appearance="subtle" size="small" icon={<MicRegular />} onClick={() => void dictate()} aria-label="Dictate" />
+              </Tooltip>
+              {live ? (
+                <Tooltip content="Stop (Esc)" relationship="label">
+                  <Button appearance="primary" shape="circular" icon={<StopFilled />} onClick={stop} />
+                </Tooltip>
+              ) : (
+                <Tooltip content={imageMode ? "Create image" : sendOnEnter ? "Send (Enter)" : "Send (Ctrl+Enter)"} relationship="label">
+                  <Button appearance="primary" shape="circular" icon={<ArrowUpFilled />} disabled={!canSend} onClick={submit} />
+                </Tooltip>
+              )}
+            </div>
+          </>
+        )}
         <input
           ref={filePicker}
           type="file"
