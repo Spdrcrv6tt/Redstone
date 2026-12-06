@@ -23,14 +23,14 @@ import { useUi } from "@/lib/ui";
 import { useMediaQuery } from "@/lib/hooks";
 
 const useStyles = makeStyles({
-  drawer: { width: "272px", backgroundColor: tokens.colorNeutralBackground2, borderRight: `1px solid ${tokens.colorNeutralStroke3}` },
+  drawer: { width: "272px", backgroundColor: "var(--rs-side)", borderRight: "none" },
   header: { paddingBottom: tokens.spacingVerticalS },
   brandRow: { display: "flex", alignItems: "center", gap: tokens.spacingHorizontalS },
   brand: { display: "flex", alignItems: "center", gap: "10px", flex: "1 1 auto", fontWeight: tokens.fontWeightSemibold, fontSize: tokens.fontSizeBase400 },
   mark: { width: "22px", height: "22px" },
   newSession: { width: "100%", justifyContent: "flex-start", marginTop: tokens.spacingVerticalS },
   nav: { width: "100%", justifyContent: "flex-start", marginTop: "2px" },
-  search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS },
+  search: { width: "100%", maxWidth: "unset", marginTop: tokens.spacingVerticalS, borderRadius: "999px", backgroundColor: "var(--rs-card)" },
   body: { paddingLeft: tokens.spacingHorizontalS, paddingRight: tokens.spacingHorizontalS },
   group: {
     fontSize: tokens.fontSizeBase200,
@@ -42,20 +42,20 @@ const useStyles = makeStyles({
     flexDirection: "column",
     gap: "1px",
     padding: "6px 8px",
-    borderRadius: tokens.borderRadiusMedium,
+    borderRadius: "10px",
     color: tokens.colorNeutralForeground2,
     textDecoration: "none",
     ":hover": { backgroundColor: tokens.colorSubtleBackgroundHover },
     ":focus-visible": { outline: `2px solid ${tokens.colorStrokeFocus2}` },
   },
-  itemActive: { backgroundColor: tokens.colorSubtleBackgroundSelected, color: tokens.colorNeutralForeground1 },
+  itemActive: { backgroundColor: "var(--rs-bubble)", color: tokens.colorNeutralForeground1 },
   line: { display: "flex", alignItems: "center", gap: tokens.spacingHorizontalS, minWidth: 0 },
   title: { flex: "1 1 auto", minWidth: 0, fontSize: tokens.fontSizeBase300, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   sub: { display: "flex", gap: tokens.spacingHorizontalS, fontSize: tokens.fontSizeBase200, color: tokens.colorNeutralForeground3, minWidth: 0 },
   folder: { flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontFamily: tokens.fontFamilyMonospace, fontSize: "11.5px" },
   time: { flex: "0 0 auto", fontVariantNumeric: "tabular-nums" },
   empty: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, padding: tokens.spacingHorizontalS },
-  footer: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "2px", borderTop: `1px solid ${tokens.colorNeutralStroke3}` },
+  footer: { display: "flex", flexDirection: "column", alignItems: "stretch", gap: "2px", borderTop: "1px solid var(--rs-hairline)" },
   footerButton: { justifyContent: "flex-start" },
 });
 
@@ -128,7 +128,7 @@ export function CodeSidebar() {
         <Tooltip content="Ctrl+Shift+O" relationship="description">
           <Button
             className={s.newSession}
-            appearance="secondary"
+            appearance="subtle"
             icon={<ComposeRegular />}
             onClick={() => {
               router.push("/code");
@@ -142,7 +142,7 @@ export function CodeSidebar() {
         <Button as="a" href="/" className={s.nav} appearance="subtle" icon={<ChatRegular />}>
           Chat
         </Button>
-        <SearchBox className={s.search} placeholder="Search sessions" size="small" value={query} onChange={(_, d) => setQuery(d.value)} />
+        <SearchBox className={s.search} appearance="filled-lighter" placeholder="Search sessions" value={query} onChange={(_, d) => setQuery(d.value)} />
       </DrawerHeader>
       <DrawerBody className={s.body}>
         {listLoaded && !sessions.length && <div className={s.empty}>Your sessions will show up here.</div>}

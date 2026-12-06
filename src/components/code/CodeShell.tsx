@@ -14,7 +14,7 @@ const useStyles = makeStyles({
     display: "flex",
     height: "100dvh",
     overflow: "hidden",
-    backgroundColor: tokens.colorNeutralBackground1,
+    backgroundColor: "var(--rs-page)",
     color: tokens.colorNeutralForeground1,
   },
   main: { flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", position: "relative" },
@@ -25,7 +25,6 @@ const useStyles = makeStyles({
     alignItems: "center",
     gap: tokens.spacingHorizontalXS,
     padding: `0 ${tokens.spacingHorizontalS}`,
-    borderBottom: `1px solid ${tokens.colorNeutralStroke3}`,
   },
   title: {
     flex: "1 1 auto",
