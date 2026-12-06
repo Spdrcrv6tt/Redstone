@@ -141,6 +141,22 @@ export function ChatApp() {
     void init();
   }, [init]);
 
+  // Catch up when the page comes back after a while (a phone switching apps) or the network returns.
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 5000) void useChat.getState().resume();
+    };
+    const onOnline = () => void useChat.getState().resume();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
+
   useEffect(() => {
     document.title = activeId ? `${title} - Redstone` : "Redstone";
   }, [activeId, title]);
