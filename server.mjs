@@ -16,6 +16,8 @@ import next from "next";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
+// Loopback only: cloudflared, the deploy checks and the evals all come in on 127.0.0.1. REDSTONE_HOST overrides it.
+const host = process.env.REDSTONE_HOST?.trim() || "127.0.0.1";
 const dataDir = process.env.REDSTONE_DATA_DIR?.trim() || "D:\\OLLAMA_HOST\\redstone-data";
 const LIVE_PATH = "/api/voice/live";
 // The mic button's dictation: audio in, text out, no reply (see voice/PROTOCOL.md).
@@ -227,7 +229,7 @@ const server = createServer((req, res) => {
 server.on("upgrade", (req, socket, head) => {
   upgrade(req, socket, head).catch(() => socket.destroy());
 });
-server.listen(port, () => {
-  console.log(`Redstone on :${port}`);
+server.listen(port, host, () => {
+  console.log(`Redstone on ${host}:${port}`);
   startWorker();
 });
