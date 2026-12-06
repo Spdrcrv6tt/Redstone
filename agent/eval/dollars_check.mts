@@ -26,6 +26,19 @@ const CASES: [string, string][] = [
   ["Costs $ 5 or so.", "Costs \\$ 5 or so."],
   // Math doesn't run across paragraphs.
   ["Pay $5 today.\n\nThen x$ later.", "Pay \\$5 today.\n\nThen x\\$ later."],
+  // Price levels are money too.
+  ["Joe's ($$) and Mike's ($$).", "Joe's (\\$\\$) and Mike's (\\$\\$)."],
+  ["Mid-range ($$-$$$), close to campus.", "Mid-range (\\$\\$-\\$\\$\\$), close to campus."],
+  ["| Name | Price |\n|---|---|\n| Joe's | $$ |\n| Mike's | $$$ |", "| Name | Price |\n|---|---|\n| Joe's | \\$\\$ |\n| Mike's | \\$\\$\\$ |"],
+  ["$$ means moderate.", "\\$\\$ means moderate."],
+  // Display math on its own line, including while it streams.
+  ["$$x^2 + y^2$$", "$$x^2 + y^2$$"],
+  ["$$\n\\frac{a}{b", "$$\n\\frac{a}{b"],
+  ["> $$\n> a^2\n> $$", "> $$\n> a^2\n> $$"],
+  // Code fences inside lists, tilde fences, and a fence still streaming keep their dollars.
+  ["- Set it:\n\n  ```bash\n  echo $HOME $PATH\n  ```", "- Set it:\n\n  ```bash\n  echo $HOME $PATH\n  ```"],
+  ["- Run:\n\n  ~~~\n  cost=$5 tip=$1\n  ~~~", "- Run:\n\n  ~~~\n  cost=$5 tip=$1\n  ~~~"],
+  ["1. Then:\n\n   ```sh\n   export A=$HOME", "1. Then:\n\n   ```sh\n   export A=$HOME"],
 ];
 
 let bad = 0;
@@ -38,6 +51,7 @@ for (const [input, want] of CASES) {
 const checks: [boolean, string][] = [
   [!hasMath(escapeCurrency("It's $5 or $10.")), "money only: no math to load"],
   [hasMath(escapeCurrency("Solve $x$.")), "math: load KaTeX"],
+  [!hasMath(escapeCurrency("Joe's ($$) and Mike's ($$$).")), "price levels only: no math to load"],
 ];
 for (const [ok, label] of checks) {
   if (!ok) bad++;
