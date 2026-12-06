@@ -45,6 +45,9 @@ final class Dictation {
     @ObservationIgnored private var onText: ((String) -> Void)?
     @ObservationIgnored private var heardAnything = false
     @ObservationIgnored private var starting = false
+    /// Bumped by each start and by cancel(), so a start still waiting on the permission prompt gives up when it's
+    /// cancelled meanwhile (the user left the chat, or sent the message).
+    @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var demo: Task<Void, Never>?
 
     /// Ten minutes of talking at most (the server stops listening there too).
@@ -65,9 +68,11 @@ final class Dictation {
         if api is DemoAPI { return startDemo(base: base, onText: onText) }
         starting = true
         defer { starting = false }
+        attempt += 1
+        let ticket = attempt
         guard let request = api?.socketRequest("api/voice/dictate") else { return "Dictation needs a connection to your Redstone server." }
         guard await AVAudioApplication.requestRecordPermission() else { return "Allow microphone access for Redstone in Settings to dictate." }
-        guard phase == .idle else { return nil }
+        guard phase == .idle, ticket == attempt else { return nil }
 
         problem = nil
         heardAnything = false
@@ -124,6 +129,7 @@ final class Dictation {
 
     /// Stops at once (sending the message, or starting Live): the message box keeps what it has.
     func cancel() {
+        attempt += 1
         guard phase != .idle || socket != nil || demo != nil else { return }
         if let task = socket { Self.send(["t": "cancel"], on: task) }
         finish()
