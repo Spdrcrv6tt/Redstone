@@ -17,6 +17,8 @@
   --rs-card: #ffffff;
   --rs-hairline: #deded9;
   --rs-prose: #1f1e1d;
+  /* The greeting's second line: quieter than body text, as on the iPhone, still 3:1 for large type. */
+  --rs-quiet: #8e8e8a;
   --rs-ember: #ef2b2d;
   --rs-ember-hover: #d9282b;
   --rs-on-ember: #fff8f6;
@@ -54,6 +56,7 @@
   --rs-card: #212120;
   --rs-hairline: #2e2e2c;
   --rs-prose: #edece8;
+  --rs-quiet: #74746f;
   --rs-shadow: none;
   --rs-edge: #2e2e2c;
   --rs-ink: #f2f2f2;
@@ -1074,7 +1077,7 @@ body {
   color: transparent;
 }
 .home-ask {
-  color: var(--colorNeutralForeground4);
+  color: var(--rs-quiet);
 }
 .home-bottom {
   display: flex;
