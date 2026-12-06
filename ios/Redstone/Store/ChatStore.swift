@@ -30,6 +30,9 @@ final class ChatStore {
     /// Goes up each time the screen moves to another chat (opening one, a new chat, Live starting or ending in
     /// one). Not when the first reply of a new chat gives it its id: the user is still in the same chat.
     private(set) var moves = 0
+    /// Above zero while a message's attachments upload: resume() leaves the chat alone meanwhile, so the message
+    /// waiting to be sent stays on screen.
+    @ObservationIgnored private var uploading = 0
     var messages: [Message] = []
     var live: LiveTurn? {
         didSet { if (live != nil) != liveActive { liveActive = live != nil } }
@@ -144,7 +147,7 @@ final class ChatStore {
     /// Back from the background: the stream was cut, so pick the reply up again if it's still running.
     func resume() async {
         // A Live chat that hasn't had its first reply yet doesn't exist on the server.
-        if let id = selectedId, !messages.isEmpty || conversations.contains(where: { $0.id == id }) { await open(id) }
+        if uploading == 0, let id = selectedId, !messages.isEmpty || conversations.contains(where: { $0.id == id }) { await open(id) }
         await refresh()
     }
 
@@ -163,6 +166,8 @@ final class ChatStore {
         sendCount += 1
         do {
             var ids: [String] = []
+            uploading += 1
+            defer { uploading -= 1 }
             for a in attachments {
                 ids.append(try await api.upload(name: a.name, mimeType: a.mimeType, kind: a.kind, path: a.path, data: a.data).id)
             }
@@ -343,6 +348,9 @@ final class ChatStore {
                                 self.replyComplete = false
                                 self.revealDone = false
                             }
+                            // The saved copy of this reply (opened mid-turn) gives way to the live one, even if the
+                            // reload below fails on a bad connection.
+                            self.messages.removeAll { $0.id == assistant.id }
                             self.live = LiveTurn(turnId: id, conversationId: conversationId, message: assistant, events: count)
                             await self.reloadMessages(conversationId)
                         case .debug(let info):
