@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What the main area shows: the chats, or Redstone Code.
 enum AppSection: Hashable, Sendable { case chats, code }
@@ -88,7 +89,7 @@ struct MainView: View {
 /// so they never fight the thread's scrolling or the chat list's swipe actions.
 struct DrawerShell<Main: View, Drawer: View>: View {
     @Binding var isOpen: Bool
-    /// Whether a swipe from the left edge opens the drawer (off while a pushed view needs it for going back).
+    /// Whether a rightward swipe opens the drawer (off while a pushed view needs it for going back).
     var edgeSwipe = true
     @ViewBuilder var main: () -> Main
     @ViewBuilder var drawer: () -> Drawer
@@ -125,7 +126,13 @@ struct DrawerShell<Main: View, Drawer: View>: View {
                     }
                     .offset(x: x)
                     .accessibilityHidden(isOpen)
-                    .simultaneousGesture(openDrag(width), including: isOpen || !edgeSwipe ? .subviews : .all)
+                    // A rightward swipe from anywhere on the conversation opens it, as in the Claude app.
+                    .gesture(DrawerPan(enabled: !isOpen && edgeSwipe) { dx in
+                        drag = max(0, dx)
+                    } ended: { dx, velocity in
+                        guard drag != 0 || dx > 0 else { return }
+                        setOpen(dx > width * 0.33 || (dx > 20 && velocity > 500))
+                    })
             }
         }
     }
@@ -137,19 +144,6 @@ struct DrawerShell<Main: View, Drawer: View>: View {
         }
     }
 
-    /// From the left edge of the closed conversation, rightward.
-    private func openDrag(_ width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .global)
-            .onChanged { value in
-                guard !isOpen, value.startLocation.x < 28, abs(value.translation.width) > abs(value.translation.height) else { return }
-                drag = max(0, value.translation.width)
-            }
-            .onEnded { value in
-                guard !isOpen, drag != 0 else { return }
-                setOpen(value.translation.width > width * 0.33 || value.predictedEndTranslation.width > width * 0.6)
-            }
-    }
-
     /// On the dimmed conversation while open, leftward.
     private func closeDrag(_ width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 8)
@@ -157,5 +151,67 @@ struct DrawerShell<Main: View, Drawer: View>: View {
             .onEnded { value in
                 setOpen(!(value.translation.width < -width * 0.25 || value.predictedEndTranslation.width < -width * 0.45))
             }
+    }
+}
+
+/// The drawer's open swipe: a UIKit pan, so it can be choosy in ways a SwiftUI drag can't. It begins only for a
+/// mostly sideways move to the right, leaves the touch to a horizontal scroller under the finger that can still
+/// scroll that way (a wide code block, the quick starts, attachment chips), and the thread's vertical scrolling
+/// waits the moment it takes to rule it out, so the two never move together.
+struct DrawerPan: UIGestureRecognizerRepresentable {
+    var enabled: Bool
+    var changed: (CGFloat) -> Void
+    var ended: (_ dx: CGFloat, _ velocity: CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let dx = recognizer.translation(in: recognizer.view).x
+        switch recognizer.state {
+        case .began, .changed:
+            changed(dx)
+        case .ended:
+            ended(dx, recognizer.velocity(in: recognizer.view).x)
+        case .cancelled, .failed:
+            ended(0, 0)
+        default:
+            break
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
+            let v = pan.velocity(in: view)
+            guard v.x > 0, v.x > abs(v.y) * 1.4 else { return false }
+            var hit = view.hitTest(pan.location(in: view), with: nil)
+            while let h = hit, h !== view {
+                // Dragging in the text being typed moves the cursor or the selection.
+                if h.isFirstResponder, h is UITextInput { return false }
+                if let scroll = h as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1,
+                   scroll.contentOffset.x > -scroll.adjustedContentInset.left + 1 {
+                    return false
+                }
+                hit = h.superview
+            }
+            return true
+        }
+
+        /// Vertical scrolling waits for this pan to fail (it fails at once for an up or down move).
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
+            return scroll.contentSize.width <= scroll.bounds.width + 1
+        }
     }
 }

@@ -73,7 +73,7 @@ socket per recording.
 | Server to phone | Meaning |
 |---|---|
 | `{"t":"ready"}` | Hello accepted. Audio sent before it is kept. |
-| `{"t":"partial","text":"…"}` | Everything heard so far, raw. Each stretch of speech is transcribed at the next pause (0.35 s), while you keep talking. |
+| `{"t":"partial","text":"…","stable":42}` | Everything heard so far, raw. Each stretch of speech is transcribed at the next pause (0.35 s), while you keep talking, and the stretch still being said is transcribed again about every half second (slower if a pass takes longer), so the words show as they're said. `stable`: how many characters (Unicode code points) at the start are settled; the rest is the latest guess for the open stretch and may change. Servers before the half-second passes leave `stable` out. |
 | `{"t":"final","text":"…","raw":"…"}` | After `stop`: the text cleaned up by the chat model with the conversation as context (names and terms the recognizer got wrong, punctuation, numbers, fillers), or the raw text if the clean-up failed or changed its length too much. The socket closes after it. |
 
 Typical timing: about 1 to 1.5 s from `stop` to `final` for 10 to 30 s of speech, most of it the clean-up.

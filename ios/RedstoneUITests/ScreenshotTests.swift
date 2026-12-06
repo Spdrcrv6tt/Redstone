@@ -293,9 +293,22 @@ final class AttachAndSwipeTests: XCTestCase {
         let photos = app.buttons["Photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 3), "the + menu lists Photos")
         photos.tap()
-        sleep(3)
-        snap("A1-photos-picker")
-        dismissPicker()
+        // Pick the first photo in the library (the simulator ships a few) and add it.
+        let grid = app.images.matching(NSPredicate(format: "identifier BEGINSWITH 'PXGGridLayout'"))
+        let photo = grid.count > 0 ? grid.firstMatch : app.scrollViews.images.firstMatch
+        if photo.waitForExistence(timeout: 25) || app.images.firstMatch.waitForExistence(timeout: 5) {
+            sleep(1)
+            snap("A1-photos-picker")
+            (photo.exists ? photo : app.images.firstMatch).tap()
+            sleep(1)
+            let confirm = app.navigationBars.buttons["Add"]
+            if confirm.waitForExistence(timeout: 5) { confirm.tap() }
+            XCTAssertTrue(app.buttons["Remove Photo.jpg"].waitForExistence(timeout: 15), "a picked photo shows in the composer")
+            snap("A1b-photo-attached")
+        } else {
+            snap("A1-photos-picker")
+            dismissPicker()
+        }
 
         add.tap()
         let files = app.buttons["Files and code"]
@@ -305,6 +318,50 @@ final class AttachAndSwipeTests: XCTestCase {
         snap("A2-files-picker")
         dismissPicker()
         snap("A3-after-pickers")
+    }
+
+    /// The demo "hears" a sentence a word at a time: the words show as they come, then land in the box.
+    func testDictation() {
+        let field = app.textFields["Message"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        sleep(1)
+        let mic = app.buttons["Dictate"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 5))
+        mic.tap()
+        sleep(3)
+        snap("D1-dictating")
+        let done = app.buttons["Done dictating"]
+        XCTAssertTrue(done.exists, "dictating shows Done")
+        XCTAssertTrue(app.buttons["Cancel dictation"].exists, "dictating shows Cancel")
+        done.tap()
+        sleep(2)
+        snap("D2-dictated")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let dictated = field.value as? String ?? ""
+        XCTAssertTrue(dictated.contains("coffee"), "the dictated text lands in the box: \(dictated)")
+
+        // Cancel puts the box back as it was.
+        mic.tap()
+        sleep(2)
+        snap("D3-dictating-more")
+        app.buttons["Cancel dictation"].tap()
+        sleep(1)
+        XCTAssertEqual(field.value as? String ?? "", dictated, "cancel restores the box")
+    }
+
+    /// While the demo reply thinks, the status line says what it's doing.
+    func testThinkingStatus() {
+        let field = app.textFields["Message"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("How do I time a function?")
+        app.buttons["composer.action"].tap()
+        sleep(1)
+        snap("S1-thinking-status")
+        let any = ["Comparing ContinuousClock and Date", "Drafting the reply", "Thinking about how to time a function"]
+        XCTAssertTrue(any.contains { app.staticTexts[$0].exists }, "a status line shows while thinking")
+        sleep(6)
+        snap("S2-after-reply")
     }
 
     func testSwipeOpensDrawer() {

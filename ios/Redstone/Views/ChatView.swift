@@ -65,6 +65,7 @@ struct ChatScreen: View {
         }
         // Controls stay neutral; the ember accent is kept for send, Live and links.
         .tint(Color.primary)
+        .attachmentPickers(chat: chat, composer: composer)
         .sheet(item: Binding(get: { exportText.map { ShareText(text: $0) } }, set: { exportText = $0?.text })) { item in
             ShareSheet(items: [item.text])
         }

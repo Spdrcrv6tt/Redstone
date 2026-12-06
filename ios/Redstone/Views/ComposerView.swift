@@ -1,6 +1,4 @@
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The floating composer: one wide card of interactive Liquid Glass holding the text, a "+" whose menu
 /// has attachments and tools, dictation, and one action that turns from Live into Send into Stop.
@@ -10,7 +8,6 @@ struct ComposerView: View {
     @Bindable var composer: ComposerModel
     @Binding var liveMode: Bool
     @Environment(SettingsStore.self) private var settings
-    @State private var photoItems: [PhotosPickerItem] = []
     @State private var dictation = Dictation()
     @FocusState private var focused: Bool
     @Namespace private var glass
@@ -52,14 +49,6 @@ struct ComposerView: View {
         .padding(.bottom, 6)
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .photosPicker(isPresented: $composer.showPhotos, selection: $photoItems, maxSelectionCount: 6, matching: .images)
-        .onChange(of: photoItems) { _, items in Task { await addPhotos(items) } }
-        .fullScreenCover(isPresented: $composer.showCamera) {
-            CameraPicker { image in addImage(image, name: "Photo.jpg") }.ignoresSafeArea()
-        }
-        .fileImporter(isPresented: $composer.showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { addFiles(urls) }
-        }
         .onChange(of: dictation.problem) { _, problem in
             if let problem { composer.notice = problem }
         }
@@ -96,29 +85,44 @@ struct ComposerView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            TextField(placeholder, text: $composer.text, axis: .vertical)
-                .font(.body)
-                .lineLimit(1...8)
-                .id(composer.fieldID)
-                .focused($focused)
-                .padding(.horizontal, 18)
-                .padding(.top, hasAccessories ? 12 : 16)
-                .padding(.bottom, 4)
-                .accessibilityLabel("Message")
-            HStack(spacing: 4) {
-                addMenu
-                Spacer(minLength: 0)
-                micButton
-                actionButton
+            if dictation.isActive {
+                // While dictating, the words as they're heard take the field's place, and cancel, the waveform
+                // and done take the buttons'.
+                DictationTranscript(dictation: dictation)
+                    .padding(.horizontal, 18)
+                    .padding(.top, hasAccessories ? 12 : 16)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+                DictationControls(dictation: dictation)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+            } else {
+                TextField(placeholder, text: $composer.text, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...8)
+                    .id(composer.fieldID)
+                    .focused($focused)
+                    .padding(.horizontal, 18)
+                    .padding(.top, hasAccessories ? 12 : 16)
+                    .padding(.bottom, 4)
+                    .accessibilityLabel("Message")
+                HStack(spacing: 4) {
+                    addMenu
+                    Spacer(minLength: 0)
+                    micButton
+                    actionButton
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect(cornerRadius: 28, style: .continuous))
         .onTapGesture { focused = true }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28, style: .continuous))
         .animation(Look.morph, value: hasAccessories)
+        .animation(.smooth(duration: 0.25), value: dictation.isActive)
     }
 
     // MARK: Controls
@@ -126,11 +130,11 @@ struct ComposerView: View {
     private var addMenu: some View {
         Menu {
             Section {
-                Button { composer.showPhotos = true } label: { Label("Photos", systemImage: "photo.on.rectangle") }
+                Button { composer.open(.photos) } label: { Label("Photos", systemImage: "photo.on.rectangle") }
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button { composer.showCamera = true } label: { Label("Camera", systemImage: "camera") }
+                    Button { composer.open(.camera) } label: { Label("Camera", systemImage: "camera") }
                 }
-                Button { composer.showFiles = true } label: { Label("Files and code", systemImage: "folder") }
+                Button { composer.open(.files) } label: { Label("Files and code", systemImage: "folder") }
             }
             Section {
                 Toggle(isOn: modeBinding(.image)) { Label("Create an image", systemImage: "photo.badge.plus") }
@@ -160,18 +164,14 @@ struct ComposerView: View {
     @ViewBuilder private var micButton: some View {
         if !chat.liveActive {
             Button {
-                if dictation.isRecording {
-                    dictation.stop()
-                } else if !dictation.isActive {
-                    // Whatever is typed stays, and the dictated text goes after it.
-                    let base = composer.text.trimmed
-                    let composer = composer
-                    Task {
-                        let problem = await dictation.start(api: chat.api, conversationId: chat.selectedId, settings: chat.dictationSettings()) { text in
-                            composer.text = base.isEmpty ? text : text.isEmpty ? base : base + " " + text
-                        }
-                        if let problem { composer.notice = problem }
-                    }
+                guard !dictation.isActive else { return }
+                // Whatever is typed stays, and the dictated text goes after it.
+                focused = false
+                let composer = composer
+                Task {
+                    let problem = await dictation.start(api: chat.api, conversationId: chat.selectedId, settings: chat.dictationSettings(),
+                                                        base: composer.text.trimmed) { composer.text = $0 }
+                    if let problem { composer.notice = problem }
                 }
             } label: {
                 DictationIcon(dictation: dictation)
@@ -323,46 +323,6 @@ struct ComposerView: View {
         case .chat:
             Task { await chat.send(text, attachments: files) }
         }
-    }
-
-    private func addPhotos(_ items: [PhotosPickerItem]) async {
-        for item in items {
-            if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                addImage(image, name: "Photo.jpg")
-            }
-        }
-        photoItems = []
-    }
-
-    private func addImage(_ image: UIImage, name: String) {
-        if chat.currentModel?.canSee == false {
-            composer.notice = "\(chat.currentModelName) can't see images. Pick a model that lists images in its details."
-        }
-        let resized = image.resizedToFit(2048)
-        guard let jpeg = resized.jpegData(compressionQuality: 0.85) else { return }
-        withAnimation(Look.morph) {
-            composer.attachments.append(PendingAttachment(name: name, mimeType: "image/jpeg", kind: "image", data: jpeg.base64EncodedString(), preview: resized.thumbnail(160), size: jpeg.count))
-        }
-    }
-
-    private func addFiles(_ urls: [URL]) {
-        var skipped: [String] = []
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { skipped.append(url.lastPathComponent); continue }
-            let type = UTType(filenameExtension: url.pathExtension)
-            if type?.conforms(to: .image) == true, let image = UIImage(data: data) {
-                addImage(image, name: url.lastPathComponent)
-            } else if data.count <= 1_000_000, let string = String(data: data, encoding: .utf8) {
-                withAnimation(Look.morph) {
-                    composer.attachments.append(PendingAttachment(name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "text/plain", kind: "text", data: string, size: data.count))
-                }
-            } else {
-                skipped.append(url.lastPathComponent)
-            }
-        }
-        if !skipped.isEmpty { composer.notice = "Not attached (not text or an image, or over 1 MB): " + skipped.joined(separator: ", ") }
     }
 }
 

@@ -18,6 +18,22 @@ final class ComposerModel {
     /// Bumped on reset: a fresh text field, so a cleared one can't keep the height of what it held.
     var fieldID = 0
 
+    enum Picker { case photos, camera, files }
+
+    /// Opens a picker from the "+" menu once the menu has finished closing: a presentation asked for while the menu
+    /// is still animating away can be dropped. The pickers themselves are in AttachmentPickers.
+    func open(_ picker: Picker) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self else { return }
+            switch picker {
+            case .photos: self.showPhotos = true
+            case .camera: self.showCamera = true
+            case .files: self.showFiles = true
+            }
+        }
+    }
+
     func reset() {
         text = ""
         attachments = []

@@ -534,59 +534,69 @@ struct CodeComposer: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField(running ? "Queue a follow-up" : "Tell Redstone Code what to do", text: $text, axis: .vertical)
-                .font(.body)
-                .lineLimit(1...8)
-                .id(fieldID)
-                .focused($focused)
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 4)
-                .accessibilityLabel("Message")
-            HStack(spacing: 4) {
-                Spacer(minLength: 0)
-                micButton
-                if running && canSend {
-                    Button(action: stop) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .background(.primary.opacity(0.07), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(PressScale())
-                    .accessibilityLabel("Stop")
-                    .transition(.scale.combined(with: .opacity))
-                }
-                actionButton
+            if dictation.isActive {
+                DictationTranscript(dictation: dictation)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 16)
+                    .padding(.bottom, 8)
+                DictationControls(dictation: dictation)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+            } else {
+                composerField
             }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
-            .animation(.snappy(duration: 0.25), value: running && canSend)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect(cornerRadius: 28, style: .continuous))
         .onTapGesture { focused = true }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 28, style: .continuous))
+        .animation(.smooth(duration: 0.25), value: dictation.isActive)
+    }
+
+    @ViewBuilder private var composerField: some View {
+        TextField(running ? "Queue a follow-up" : "Tell Redstone Code what to do", text: $text, axis: .vertical)
+            .font(.body)
+            .lineLimit(1...8)
+            .id(fieldID)
+            .focused($focused)
+            .padding(.horizontal, 18)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+            .accessibilityLabel("Message")
+        HStack(spacing: 4) {
+            Spacer(minLength: 0)
+            micButton
+            if running && canSend {
+                Button(action: stop) {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .background(.primary.opacity(0.07), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel("Stop")
+                .transition(.scale.combined(with: .opacity))
+            }
+            actionButton
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+        .animation(.snappy(duration: 0.25), value: running && canSend)
     }
 
     private var micButton: some View {
         Button {
-            if dictation.isRecording {
-                dictation.stop()
-            } else if !dictation.isActive {
-                // Whatever is typed stays, and the dictated text goes after it. Code sessions aren't chats, so the
-                // clean-up runs on the default chat model without a conversation.
-                let base = text.trimmed
-                let binding = $text
-                let turn = settings.turnSettings(model: nil, modelName: settings.defaultModel)
-                Task {
-                    let problem = await dictation.start(api: api, conversationId: nil, settings: turn) { t in
-                        binding.wrappedValue = base.isEmpty ? t : t.isEmpty ? base : base + " " + t
-                    }
-                    if let problem { notice = problem }
-                }
+            guard !dictation.isActive else { return }
+            // Whatever is typed stays, and the dictated text goes after it. Code sessions aren't chats, so the
+            // clean-up runs on the default chat model without a conversation.
+            focused = false
+            let binding = $text
+            let turn = settings.turnSettings(model: nil, modelName: settings.defaultModel)
+            Task {
+                let problem = await dictation.start(api: api, conversationId: nil, settings: turn, base: text.trimmed) { binding.wrappedValue = $0 }
+                if let problem { notice = problem }
             }
         } label: {
             DictationIcon(dictation: dictation)
