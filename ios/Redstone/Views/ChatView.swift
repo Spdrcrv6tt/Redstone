@@ -381,7 +381,7 @@ private struct LiveReply: View {
 }
 
 /// What a thread shows through: nothing under the status bar (text there clashed with the clock), fading in over the
-/// floating header's height, and fading out again just above the floating composer.
+/// floating header (full strength just below it), and fading out again just above the floating composer.
 struct ThreadMask: View {
     let barTop: CGFloat
 
@@ -393,7 +393,7 @@ struct ThreadMask: View {
                 Color.clear
                     .frame(height: max(0, Self.statusBar - minY))
                 LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 40)
+                    .frame(height: 72)
                 Color.black
                 LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 34)
