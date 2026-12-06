@@ -832,8 +832,8 @@ body {
 .dictation-text {
   font-size: var(--fontSizeBase400);
   line-height: 1.5;
-  padding: 12px 14px 4px;
-  min-height: 48px;
+  padding: 16px 20px 6px;
+  min-height: 52px;
   max-height: 190px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -850,7 +850,7 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 8px 8px;
+  padding: 4px 10px 10px;
 }
 .dictation-wave {
   flex: 1;

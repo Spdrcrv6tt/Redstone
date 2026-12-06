@@ -62,6 +62,7 @@ export function DictationView({ base }: { base: string }) {
         <Clock />
         <Tooltip content={finishing ? "Finishing" : "Done (Enter)"} relationship="label">
           <Button
+            className="composer-send"
             appearance="primary"
             shape="circular"
             icon={finishing ? <Spinner size="extra-tiny" appearance="inverted" /> : <CheckmarkFilled />}
