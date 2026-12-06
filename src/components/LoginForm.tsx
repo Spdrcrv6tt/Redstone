@@ -1,33 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Field, Input, MessageBar, MessageBarBody, Spinner, makeStyles, tokens } from "@fluentui/react-components";
-
-const useStyles = makeStyles({
-  page: {
-    minHeight: "100dvh",
-    display: "grid",
-    placeItems: "center",
-    padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorNeutralBackground2,
-  },
-  card: {
-    width: "min(360px, 100%)",
-    display: "flex",
-    flexDirection: "column",
-    gap: tokens.spacingVerticalL,
-    padding: "32px 28px",
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusXLarge,
-  },
-  brand: { display: "flex", alignItems: "center", gap: "10px", fontSize: tokens.fontSizeBase500, fontWeight: tokens.fontWeightSemibold },
-  mark: { width: "28px", height: "28px" },
-  note: { margin: 0, color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase300 },
-});
+import { Button, Field, Input, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
 
 export function LoginForm() {
-  const s = useStyles();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -61,26 +37,27 @@ export function LoginForm() {
   };
 
   return (
-    <main className={s.page}>
-      <form className={s.card} onSubmit={submit}>
-        <div className={s.brand}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/mark.svg" alt="" className={s.mark} />
-          Redstone
-        </div>
-        <p className={s.note}>Sign in to chat with the models on this PC.</p>
+    <main className="signin">
+      <div className="home-glow" aria-hidden />
+      <form className="signin-card" onSubmit={submit}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/brand/mark.svg" alt="" className="signin-mark" />
+        <h1 className="signin-title">
+          <span className="home-hi">Redstone</span>
+        </h1>
+        <p className="signin-note">Sign in to chat with the models on this PC.</p>
         {error && (
           <MessageBar intent="error">
             <MessageBarBody>{error}</MessageBarBody>
           </MessageBar>
         )}
         <Field label="Username" required>
-          <Input value={username} onChange={(_, d) => setUsername(d.value)} autoComplete="username" autoFocus />
+          <Input size="large" value={username} onChange={(_, d) => setUsername(d.value)} autoComplete="username" autoFocus />
         </Field>
         <Field label="Password" required>
-          <Input type="password" value={password} onChange={(_, d) => setPassword(d.value)} autoComplete="current-password" />
+          <Input size="large" type="password" value={password} onChange={(_, d) => setPassword(d.value)} autoComplete="current-password" />
         </Field>
-        <Button appearance="primary" type="submit" disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined}>
+        <Button appearance="primary" className="signin-go" type="submit" disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined}>
           Sign in
         </Button>
       </form>

@@ -1333,3 +1333,61 @@ body .fui-DialogSurface :is(.fui-Input, .fui-Dropdown, .fui-Textarea) {
   border-radius: 12px;
   overflow: hidden;
 }
+
+/* Sign-in: the home page's paper and glow, with one rounded card. */
+.signin {
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--rs-page);
+  overflow: hidden;
+}
+.signin-card {
+  position: relative;
+  z-index: 1;
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 36px 32px 32px;
+  background: var(--rs-card);
+  border: 1px solid var(--rs-edge);
+  border-radius: 28px;
+  box-shadow: var(--rs-shadow);
+}
+.signin-mark {
+  width: 36px;
+  height: 36px;
+}
+.signin-title {
+  margin: 2px 0 0;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.signin-note {
+  margin: -8px 0 4px;
+  color: var(--rs-quiet);
+  font-size: 15px;
+}
+.signin .fui-Input {
+  border-radius: 12px;
+  overflow: hidden;
+}
+.signin-go.signin-go {
+  height: 44px;
+  margin-top: 4px;
+  border-radius: 999px;
+  border-color: transparent;
+  background: var(--rs-ember);
+  color: var(--rs-on-ember);
+  font-size: 15px;
+}
+.signin-go.signin-go:hover {
+  background: var(--rs-ember-hover);
+}
+.signin-go.signin-go:active {
+  background: var(--rs-ember-3);
+}
