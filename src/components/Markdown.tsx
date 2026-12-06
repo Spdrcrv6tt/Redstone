@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { marked, type Token } from "marked";
 import type { Source } from "@/lib/types";
+import { escapeCurrency, hasMath } from "@/lib/dollars";
 import { CodeBlock } from "./CodeBlock";
 
 const SourcesContext = createContext<Source[]>([]);
@@ -123,7 +124,9 @@ function loadMath() {
 
 /** One top-level Markdown block. Memoized on its source, so finished blocks never re-parse while a reply streams. */
 const Block = memo(function Block({ raw }: { raw: string }) {
-  const wantsMath = raw.includes("$");
+  // Prices are money, not math (dollars.ts); a block with only prices doesn't load KaTeX at all.
+  const text = useMemo(() => escapeCurrency(raw), [raw]);
+  const wantsMath = hasMath(text);
   const [, setMathReady] = useState(!!mathPlugins);
   useEffect(() => {
     if (wantsMath && !mathPlugins) void loadMath().then(() => setMathReady(!!mathPlugins));
@@ -131,7 +134,7 @@ const Block = memo(function Block({ raw }: { raw: string }) {
   const p = wantsMath && mathPlugins ? mathPlugins : plainPlugins;
   return (
     <ReactMarkdown remarkPlugins={p.remark} rehypePlugins={p.rehype} components={components}>
-      {raw}
+      {text}
     </ReactMarkdown>
   );
 });
