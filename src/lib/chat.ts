@@ -35,6 +35,8 @@ interface ChatState {
   init: () => Promise<void>;
   refreshModels: () => Promise<void>;
   refreshList: () => Promise<void>;
+  /** Catch up after the page was hidden or offline: the chat list, the open chat, and a reply still being written. */
+  resume: () => Promise<void>;
   newChat: () => void;
   open: (id: string) => Promise<void>;
   setModel: (model: string) => void;
@@ -222,6 +224,25 @@ export const useChat = create<ChatState>()((set, get) => {
     async refreshList() {
       const { conversations } = await api.conversations().catch(() => ({ conversations: [] as ConversationSummary[] }));
       set({ metas: conversations });
+    },
+
+    async resume() {
+      // Back from the background or a dropped connection: a reply may have finished while this page couldn't hear
+      // it (the stream gives up after about 17 s), or started on another device. Nothing changes on a failed fetch.
+      const tick = get().sendTick;
+      const list = await api.conversations().catch(() => null);
+      if (list && get().sendTick === tick) set({ metas: list.conversations });
+      const id = get().activeId;
+      if (!id || get().live || get().loadingConversation) return;
+      const data = await api.conversation(id).catch(() => null);
+      if (!data || get().activeId !== id || get().live || get().sendTick !== tick) return;
+      set({ messages: data.messages });
+      if (data.activeTurn) {
+        viewing?.abort();
+        viewing = new AbortController();
+        const res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: viewing.signal }).catch(() => null);
+        if (res && get().activeId === id) void consume(res, id, 0);
+      }
     },
 
     newChat() {
