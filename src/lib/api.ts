@@ -65,14 +65,30 @@ export async function openTurnStream(path: string, init?: RequestInit): Promise<
   return res;
 }
 
-export async function* readNdjson<T>(res: Response): AsyncGenerator<T> {
+/**
+ * Reads newline-delimited JSON. With `idleMs`, a stream that goes quiet that long ends as if closed: a connection
+ * that died without an error (Wi-Fi to cellular) otherwise waits forever. Turn streams send a blank line every
+ * 15 s, so a healthy one is never quiet that long. Aborting `signal` ends the stream the same way.
+ */
+export async function* readNdjson<T>(res: Response, opts: { idleMs?: number; signal?: AbortSignal } = {}): AsyncGenerator<T> {
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const end = () => void reader.cancel().catch(() => undefined);
+  const arm = () => {
+    if (!opts.idleMs) return;
+    clearTimeout(timer);
+    timer = setTimeout(end, opts.idleMs);
+  };
+  opts.signal?.addEventListener("abort", end);
+  if (opts.signal?.aborted) end();
   try {
+    arm();
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      arm();
       buffer += decoder.decode(value, { stream: true });
       let nl: number;
       while ((nl = buffer.indexOf("\n")) >= 0) {
@@ -82,6 +98,8 @@ export async function* readNdjson<T>(res: Response): AsyncGenerator<T> {
       }
     }
   } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", end);
     reader.cancel().catch(() => undefined);
   }
 }

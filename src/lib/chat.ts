@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import { api, openTurnStream, readNdjson, type ConversationSummary } from "./api";
+import { api, ApiError, openTurnStream, readNdjson, type ConversationSummary } from "./api";
 import { migrateFromV1 } from "./migrate";
 import { startSettingsSync } from "./settings-sync";
 import { useSettings } from "./settings";
@@ -59,6 +59,10 @@ const uid = () => crypto.randomUUID();
 
 /** Reader for the stream currently shown. Dropping it detaches the view; the server keeps the turn running. */
 let viewing: AbortController | null = null;
+/** Wakes the stream reader to reconnect now (the page came back, or the network did). */
+let poke: (() => void) | null = null;
+/** Above zero while a message uploads or a stream is being opened: resume() leaves the chat alone meanwhile. */
+let opening = 0;
 
 export const useChat = create<ChatState>()((set, get) => {
   function currentModel(): string {
@@ -126,18 +130,23 @@ export const useChat = create<ChatState>()((set, get) => {
     let stream: Response | null = res;
     let ended = false;
 
+    let gone = false;
     // Reconnects back off up to 4 s apart, about 25 s in all; any progress starts the count again.
     for (let attempt = 0; attempt < 8; attempt++) {
       const seen = index;
+      const nudge = new AbortController();
+      const wake = () => nudge.abort();
+      poke = wake;
       try {
-        for await (const ev of stream ? readNdjson<TurnEvent>(stream) : ([] as TurnEvent[])) {
+        for await (const ev of stream ? readNdjson<TurnEvent>(stream, { idleMs: 40_000, signal: nudge.signal }) : ([] as TurnEvent[])) {
           if (ac?.signal.aborted) return;
           index++;
           if (ev.t === "turn") {
             turnId = ev.turnId;
             upsertMeta({ ...ev.conversation, activeTurn: ev.turnId });
             if (get().activeId === null || get().activeId === conversationId) set({ activeId: conversationId });
-            set({ live: { turnId: ev.turnId, conversationId, message: ev.assistant } });
+            // The saved copy of this reply (open() or resume() loaded it mid-turn) gives way to the live one.
+            set({ live: { turnId: ev.turnId, conversationId, message: ev.assistant }, messages: get().messages.filter((m) => m.id !== ev.assistant.id) });
             void reloadMessages(conversationId);
             continue;
           }
@@ -164,11 +173,27 @@ export const useChat = create<ChatState>()((set, get) => {
       if (ended || ac?.signal.aborted) break;
       if (!turnId) break;
       if (index > seen) attempt = 0;
-      await new Promise((r) => setTimeout(r, Math.min(800 * (attempt + 1), 4000)));
+      // A poke (the page or the network came back) skips the wait.
+      if (!nudge.signal.aborted) {
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, Math.min(800 * (attempt + 1), 4000));
+          poke = () => {
+            clearTimeout(t);
+            r();
+          };
+        });
+      }
       if (ac?.signal.aborted) return;
-      // Offline, the request itself fails: keep trying instead of giving up on the first miss.
-      stream = await openTurnStream(`/api/turns/${turnId}?from=${index}`, { signal: ac?.signal }).catch(() => null);
+      // Offline, the request itself fails: keep trying instead of giving up on the first miss. A 404 means the turn
+      // finished and the server let it go: the saved copy has it.
+      stream = await openTurnStream(`/api/turns/${turnId}?from=${index}`, { signal: ac?.signal }).catch((e) => {
+        if (e instanceof ApiError && e.status === 404) gone = true;
+        return null;
+      });
+      if (gone) break;
     }
+    if (poke && ac === viewing) poke = null;
+    if (gone) ended = true;
 
     if (ac?.signal.aborted) return;
     // The reply stays on screen as it arrived until the saved copy replaces it: it used to vanish until the reload
@@ -195,17 +220,23 @@ export const useChat = create<ChatState>()((set, get) => {
 
   async function startTurn(conversationId: string, action: TurnAction, model = currentModel()) {
     viewing?.abort();
-    viewing = new AbortController();
+    const ac = (viewing = new AbortController());
     set({ error: null, sendTick: get().sendTick + 1 });
     try {
-      const res = await openTurnStream(`/api/conversations/${conversationId}/turns`, {
-        method: "POST",
-        body: JSON.stringify({ ...action, settings: settingsFor(model) }),
-        signal: viewing.signal,
-      });
+      opening++;
+      let res: Response;
+      try {
+        res = await openTurnStream(`/api/conversations/${conversationId}/turns`, {
+          method: "POST",
+          body: JSON.stringify({ ...action, settings: settingsFor(model) }),
+          signal: ac.signal,
+        });
+      } finally {
+        opening--;
+      }
       await consume(res, conversationId, 0);
     } catch (e) {
-      if (!viewing?.signal.aborted) set({ error: e instanceof Error ? e.message : String(e), live: null });
+      if (!ac.signal.aborted) set({ error: e instanceof Error ? e.message : String(e), live: null });
     }
   }
 
@@ -248,21 +279,29 @@ export const useChat = create<ChatState>()((set, get) => {
 
     async resume() {
       // Back from the background or a dropped connection: a reply may have finished while this page couldn't hear
-      // it (the stream gives up after about 17 s), or started on another device. Nothing changes on a failed fetch.
+      // it (the stream gives up after about 25 s), or started on another device. Nothing changes on a failed fetch.
+      // A reply still streaming here reconnects at once: its connection may have died without saying so.
+      if (get().live) {
+        poke?.();
+        return true;
+      }
       const tick = get().sendTick;
       const list = await api.conversations().catch(() => null);
       if (list && get().sendTick === tick) set({ metas: list.conversations });
       const id = get().activeId;
-      if (!id || get().live || get().loadingConversation) return !!list;
+      if (!id || get().live || get().loadingConversation || opening) return !!list;
       const data = await api.conversation(id).catch(() => null);
       if (!data) return false;
-      if (get().activeId !== id || get().live || get().sendTick !== tick) return true;
+      if (get().activeId !== id || get().live || get().sendTick !== tick || opening) return true;
       set({ messages: data.messages });
       if (data.activeTurn) {
         viewing?.abort();
-        viewing = new AbortController();
-        const res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: viewing.signal }).catch(() => null);
-        if (!res) return false;
+        const ac = (viewing = new AbortController());
+        opening++;
+        const res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: ac.signal })
+          .catch(() => null)
+          .finally(() => opening--);
+        if (!res || ac.signal.aborted) return !!res;
         if (get().activeId === id) void consume(res, id, 0);
       }
       return true;
@@ -279,18 +318,25 @@ export const useChat = create<ChatState>()((set, get) => {
       viewing?.abort();
       viewing = null;
       set({ activeId: id, messages: [], live: null, loadingConversation: true, draftModel: null, error: null });
+      let attach: AbortController | null = null;
       try {
         const data = await api.conversation(id);
         if (get().activeId !== id) return;
         set({ messages: data.messages, loadingConversation: false });
         if (data.activeTurn) {
           // A reply is still being written (maybe started on the phone): attach and replay it.
-          viewing = new AbortController();
-          const res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: viewing.signal });
-          void consume(res, id, 0);
+          const ac = (attach = viewing = new AbortController());
+          opening++;
+          let res: Response;
+          try {
+            res = await openTurnStream(`/api/turns/${data.activeTurn}`, { signal: ac.signal });
+          } finally {
+            opening--;
+          }
+          if (!ac.signal.aborted) void consume(res, id, 0);
         }
       } catch (e) {
-        if (get().activeId === id) set({ loadingConversation: false, error: e instanceof Error ? e.message : String(e) });
+        if (get().activeId === id && !attach?.signal.aborted) set({ loadingConversation: false, error: e instanceof Error ? e.message : String(e) });
       }
     },
 
@@ -319,9 +365,15 @@ export const useChat = create<ChatState>()((set, get) => {
       };
       set({ messages: [...get().messages, optimistic] });
       try {
-        const ids = await Promise.all(
-          attachments.map(async (a) => (await api.upload({ ...a.meta, path: a.meta.path, data: a.data })).attachment.id)
-        );
+        opening++;
+        let ids: string[];
+        try {
+          ids = await Promise.all(
+            attachments.map(async (a) => (await api.upload({ ...a.meta, path: a.meta.path, data: a.data })).attachment.id)
+          );
+        } finally {
+          opening--;
+        }
         await startTurn(conversationId, { action: "send", content: trimmed, attachmentIds: ids });
       } catch (e) {
         set({ error: e instanceof Error ? e.message : String(e), messages: get().messages.filter((m) => m.id !== optimistic.id) });
@@ -333,7 +385,7 @@ export const useChat = create<ChatState>()((set, get) => {
     },
     stop() {
       const live = get().live;
-      if (live) void api.stopTurn(live.turnId).catch(() => undefined);
+      if (live) void api.stopTurn(live.turnId).catch(() => set({ error: "Couldn't reach Redstone to stop the reply. Try again in a moment." }));
     },
 
     async regenerate() {
