@@ -150,7 +150,7 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                 continuation.yield(.turn(turnId: "demo-turn", conversation: meta, userMessage: user, assistant: assistant))
                 var final = assistant
                 let reply = """
-                Sure. The quickest honest answer is to measure the work itself, a few times, and look at the spread rather than a single number. One run tells you very little, because the first call pays for caches, page faults and anything lazy.
+                Measure the work itself, a few times, and look at the spread rather than a single number. One run tells you very little, because the first call pays for caches, page faults and anything lazy.
 
                 Here's the short version:
 
