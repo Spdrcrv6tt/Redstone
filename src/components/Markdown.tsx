@@ -98,9 +98,15 @@ const plainPlugins: Plugins = { remark: [remarkGfm, remarkCitations] as never[],
 let mathPlugins: Plugins | null = null;
 let mathLoad: Promise<unknown> | null = null;
 function loadMath() {
-  mathLoad ??= import("@/lib/math").then((m) => {
-    mathPlugins = { remark: [remarkGfm, m.mathRemark, remarkCitations] as never[], rehype: [m.mathRehype] as never[] };
-  });
+  mathLoad ??= import("@/lib/math").then(
+    (m) => {
+      mathPlugins = { remark: [remarkGfm, m.mathRemark, remarkCitations] as never[], rehype: [m.mathRehype] as never[] };
+    },
+    () => {
+      // Not loaded (offline, or a deploy since this page opened): the math stays as text; try again next time.
+      mathLoad = null;
+    },
+  );
   return mathLoad;
 }
 
@@ -109,7 +115,7 @@ const Block = memo(function Block({ raw }: { raw: string }) {
   const wantsMath = raw.includes("$");
   const [, setMathReady] = useState(!!mathPlugins);
   useEffect(() => {
-    if (wantsMath && !mathPlugins) void loadMath().then(() => setMathReady(true));
+    if (wantsMath && !mathPlugins) void loadMath().then(() => setMathReady(!!mathPlugins));
   }, [wantsMath]);
   const p = wantsMath && mathPlugins ? mathPlugins : plainPlugins;
   return (
