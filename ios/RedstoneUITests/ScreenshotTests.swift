@@ -294,12 +294,12 @@ final class AttachAndSwipeTests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 3), "the + menu lists Photos")
         photos.tap()
         // Pick the first photo in the library (the simulator ships a few) and add it.
-        let grid = app.images.matching(NSPredicate(format: "identifier BEGINSWITH 'PXGGridLayout'"))
-        let photo = grid.count > 0 ? grid.firstMatch : app.scrollViews.images.firstMatch
-        if photo.waitForExistence(timeout: 25) || app.images.firstMatch.waitForExistence(timeout: 5) {
+        // On CI the simulator's library often never finishes loading; then this only checks that the picker opened.
+        let photo = app.images.matching(NSPredicate(format: "identifier BEGINSWITH 'PXGGridLayout'")).firstMatch
+        if photo.waitForExistence(timeout: 25), photo.isHittable {
             sleep(1)
             snap("A1-photos-picker")
-            (photo.exists ? photo : app.images.firstMatch).tap()
+            photo.tap()
             sleep(1)
             let confirm = app.navigationBars.buttons["Add"]
             if confirm.waitForExistence(timeout: 5) { confirm.tap() }
@@ -356,10 +356,10 @@ final class AttachAndSwipeTests: XCTestCase {
         field.tap()
         field.typeText("How do I time a function?")
         app.buttons["composer.action"].tap()
-        sleep(1)
+        let steps = ["Thinking about how to time a function", "Comparing ContinuousClock and Date", "Drafting the reply"]
+        let status = app.staticTexts.matching(NSPredicate(format: "label IN %@", steps)).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 5), "a status line shows while thinking")
         snap("S1-thinking-status")
-        let any = ["Comparing ContinuousClock and Date", "Drafting the reply", "Thinking about how to time a function"]
-        XCTAssertTrue(any.contains { app.staticTexts[$0].exists }, "a status line shows while thinking")
         sleep(6)
         snap("S2-after-reply")
     }

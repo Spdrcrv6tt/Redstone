@@ -176,7 +176,7 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                         TurnReducer.apply(ev, to: &final)
                         continuation.yield(ev)
                     }
-                    try? await Task.sleep(for: .milliseconds(550))
+                    try? await Task.sleep(for: .milliseconds(1000))
                 }
                 // Like a real connection: text arrives in uneven bursts of a few words, not one at a time.
                 let words = reply.split(separator: " ", omittingEmptySubsequences: false).map(String.init)

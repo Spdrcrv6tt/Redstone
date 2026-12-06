@@ -315,7 +315,6 @@ struct DictationTranscript: View {
                 }
             }
             .font(.body)
-            .animation(.easeOut(duration: 0.15), value: dictation.heard)
         }
         .defaultScrollAnchor(.bottom)
         .scrollIndicators(.hidden)
