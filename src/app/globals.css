@@ -1395,3 +1395,7 @@ body .fui-DialogSurface :is(.fui-Input, .fui-Dropdown, .fui-Textarea) {
 .signin-go.signin-go:active {
   background: var(--rs-ember-3);
 }
+.signin-go.signin-go:disabled {
+  background: var(--rs-bubble);
+  color: var(--colorNeutralForegroundDisabled);
+}
