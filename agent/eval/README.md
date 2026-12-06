@@ -9,6 +9,7 @@
 | `style_eval.py` | Reply style: does a chat reply read like a good assistant's answer? 26 everyday prompts (quick facts, advice, explanations, bad news, drafts, false premises, a vague ask), each in a fresh chat with memory off. Graded by script for filler openers, closing offers, em dashes, headings and bullets where prose fits, too much bold, emoji, machine-writing tells, claims of experience, notes after a draft, length for the kind of question, and a few must-haves (correcting the premise, asking one question). | Against a test server: `python -X utf8 style_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 2 --out style.jsonl`, then `... grade style.jsonl`; `... show style.jsonl heat_pump` |
 | `live_eval.py` | Live voice: do spoken replies sound like a person talking? 16 chats sent with Live's settings (`spoken: true`, think off), including questions that pull toward lists (specs after a web search, steps, a recipe, a comparison, code) and a chat that starts typed with a Markdown table before switching to Live. Graded by script: no Markdown, code, links, citation numbers, emoji or em dashes, and at most 75 words (170 when the user asked for detail). | Against a test server (it clears memory before every chat): `python -X utf8 live_eval.py run --base http://127.0.0.1:3105 --password-file pw.txt --runs 3 --out live.jsonl`, then `... grade live.jsonl`; `... show live.jsonl router` |
 | `code_suite.py` | Redstone Code (the agent host): 22 tasks in fresh copies of `code_suite_templates/`, each checked by script (bug fixes, a server with tests, refactors, CAD, a PDF, refusing secrets, web search...). | Against a test agent host; see its docstring. Rounds go to `runs/`. |
+| `standing_check.mts`, `thinking_status_check.mts`, `slip_check.mts` | Quick checks with no server: which sentences count as lasting instructions; the status line's wording; and the guard that mends a word slipping into Chinese (the 7 real slips streamed in random pieces, real Chinese left alone, bad mends refused). `slip_check.mts --live` also asks the live model to mend each real slip. | `node agent/eval/slip_check.mts [--live]` (likewise the others) |
 
 ## Running the chat eval without touching the real chat list
 
@@ -101,3 +102,31 @@ then often wrote its planning as the reply ("The user wants a voice-friendly ans
 (1 of 171 replies with the note attached to the user's words, 2 to 7 per run as its own message). And the memory
 follow-up check, seeing the note, saved it as a preference ("Sam prefers short, plain spoken answers"), so the check
 gets the user's words without it.
+
+## Style eval results (Dec 6, 2026, qwen4:35b-a3b-64k, think high, 2 runs, 52 replies each)
+
+| Version | Clean replies | Median words (explain / opinion / feeling) | Main problems |
+|---|---|---|---|
+| `config/voice.md` as deployed Dec 5 | 34/52 | 407 / 239 / 219 | too long 12, too much bold 11 |
+| Draft 1: answers 100 to 300 words, bold once or twice at most, comfort as a short message | 38/52 | 286 / 217 / 197 | too long 9, bold 4 |
+| Draft 2: also, a quick question gets well under 100 words | 42/52 | 255 / 186 / 168 | too long 6, mostly bullets 2 |
+
+The drafts change only `config/voice.md`, which the live server reads from its checkout, so they wait in a pending
+folder until a deploy. With draft 2 the chat eval still passed 20/20 (tools on, 1 run). Spoken (Live) replies leave
+the new length line out, like the other writing rules.
+
+## Words that slip into Chinese (Dec 6, 2026)
+
+Qwen models sometimes write one word of an English reply in Chinese: "because it's搬运ing existing heat", "a
+spoonful of希腊 yogurt". That happened in 7 of 1,318 eval replies, mostly long ones. In every case the Chinese is glued
+to an English letter, which Chinese an English reply means to write ("in Mandarin, 谢谢 (xièxie)") never is.
+
+`src/server/slips.ts` holds back the word being streamed (a slip can glue onto it) and, from a slip on, the rest of
+the reply. When the model finishes, one short call (no thinking) asks it to write that sentence again in English; the
+answer replaces the sentence only if it has no Chinese left and matches the original otherwise. The reply pauses at
+the slip until then. Ollama runs one request at a time here (`-np 1`), so the mend can't run while the reply is still
+being written. It is off when the user writes Chinese, Japanese or Korean.
+
+The live model mended all 7 real slips ("搬运ing" became "moving", "希腊" "Greek"), each in 0.13 to 0.51 s. Five
+ordinary turns through a test server (Mandarin phrases, code, a chat in Chinese, a long explanation, "hi") streamed
+exactly what was saved, with no mend.

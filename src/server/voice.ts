@@ -31,15 +31,15 @@ export function voice(): string {
 
 /**
  * The text-chat voice for Live: the same rules without the ones about writing (the Formatting and Code sections,
- * bullets, headings, bold, tables, "a thorough answer"). A voice can't say those, and left in they pull the model
- * back to formatted text however firmly the spoken rules say otherwise.
+ * bullets, headings, bold, tables, "a thorough answer", written lengths like "100 to 300 words"). A voice can't say
+ * those, and left in they pull the model back to formatted text however firmly the spoken rules say otherwise.
  */
 export function spokenBaseVoice(): string {
   const out: string[] = [];
   let skip = false;
   for (const line of voice().split(/\r?\n/)) {
     if (/^\S[^:]*:\s*$/.test(line)) skip = /^(formatting|code)\s*:/i.test(line.trim());
-    if (skip || /markdown|bullet|heading|\bbold\b|table|fenced|code block|thorough|solid paragraphs/i.test(line)) continue;
+    if (skip || /markdown|bullet|heading|\bbold\b|table|fenced|code block|thorough|solid paragraphs|\d+ to \d+ words/i.test(line)) continue;
     out.push(line);
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();

@@ -5,6 +5,7 @@ import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from ".
 import { formatRun, runPython } from "./runner";
 import * as store from "./store";
 import { StatusTracker } from "./thinking-status";
+import { hasCjk, mendSlips, SlipGuard, slipNote } from "./slips";
 import { imageSearch, readPage, webSearch } from "./web";
 import type {
   ChatEvent,
@@ -481,6 +482,8 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     );
 
   let wrote = false; // any reply text sent to the user this turn
+  // Mend words that slip into Chinese, unless the user writes Chinese, Japanese or Korean themselves.
+  const slipCheck = !messages.some((m) => m.role === "user" && hasCjk(m.content ?? ""));
   let rescued = false;
   for (let step = 0; ; step++) {
     const stepStart = Date.now();
@@ -497,31 +500,63 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     let content = "";
     let thinking = "";
     const calls: OllamaToolCall[] = [];
-    for await (const chunk of chatStream(body, signal)) {
-      const m = chunk.message;
-      if (m?.thinking) {
-        firstTokenMs ??= Date.now() - started;
-        thinking += m.thinking;
-        emit({ t: "thinking", d: m.thinking });
-        const text = status.thinking(m.thinking);
-        if (text) emit({ t: "status", text });
-      }
-      if (m?.content) {
-        firstTokenMs ??= Date.now() - started;
-        content += m.content;
-        if (m.content.trim()) wrote = true;
-        emit({ t: "content", d: m.content });
-        // Leaving the loop cancels the request, so Ollama stops generating too.
-        if (req.spoken && SENTENCE_END.test(content) && spokenBefore + wordCount(content) > SPOKEN_WORD_LIMIT) {
-          last = { reason: "spoken limit" };
-          calls.length = 0;
-          break;
+    const guard = new SlipGuard(slipCheck);
+    try {
+      for await (const chunk of chatStream(body, signal)) {
+        const m = chunk.message;
+        if (m?.thinking) {
+          firstTokenMs ??= Date.now() - started;
+          thinking += m.thinking;
+          emit({ t: "thinking", d: m.thinking });
+          const text = status.thinking(m.thinking);
+          if (text) emit({ t: "status", text });
+        }
+        if (m?.content) {
+          firstTokenMs ??= Date.now() - started;
+          content += m.content;
+          if (m.content.trim()) wrote = true;
+          const shown = guard.push(m.content);
+          if (shown) emit({ t: "content", d: shown });
+          // Leaving the loop cancels the request, so Ollama stops generating too.
+          if (req.spoken && SENTENCE_END.test(content) && spokenBefore + wordCount(content) > SPOKEN_WORD_LIMIT) {
+            last = { reason: "spoken limit" };
+            calls.length = 0;
+            break;
+          }
+        }
+        if (m?.tool_calls?.length) calls.push(...m.tool_calls);
+        if (chunk.done) {
+          last = { prompt: chunk.prompt_eval_count, output: chunk.eval_count, evalNs: chunk.eval_duration, reason: chunk.done_reason };
         }
       }
-      if (m?.tool_calls?.length) calls.push(...m.tool_calls);
-      if (chunk.done) {
-        last = { prompt: chunk.prompt_eval_count, output: chunk.eval_count, evalNs: chunk.eval_duration, reason: chunk.done_reason };
+      // A word slipped into Chinese: mend it with one short call now that the slot is free (Ollama runs one
+      // request at a time here), then show the rest. The reply pauses at the slip until then.
+      const held = guard.take();
+      if (held.slipped && !signal.aborted) {
+        const mendStart = Date.now();
+        const before = content.slice(0, content.length - held.text.length);
+        const { text, mended } = await mendSlips(held.text, async (fragment) => {
+          let answer = "";
+          const mendBody = {
+            model: req.model,
+            messages: [...messages, { role: "assistant", content }, { role: "user", content: slipNote(fragment) }],
+            keep_alive: config.keepAlive,
+            options: { ...options, num_predict: 300 },
+            ...(model.capabilities.includes("thinking") ? { think: false } : {}),
+          };
+          for await (const chunk of chatStream(mendBody, signal)) answer += chunk.message?.content ?? "";
+          return answer;
+        });
+        content = before + text;
+        if (text) emit({ t: "content", d: text });
+        debug.steps.push({ step: -2, toolCalls: [], ms: Date.now() - mendStart, note: mended.length ? `mended ${mended.join("; ")}` : "slip left as written" });
+      } else if (held.text) {
+        emit({ t: "content", d: held.text });
       }
+    } finally {
+      // Stopped or failed partway: whatever was held back still shows, as written.
+      const rest = guard.take();
+      if (rest.text) emit({ t: "content", d: rest.text });
     }
     debug.steps.push({ step, toolCalls: calls.map((c) => c.function.name), ms: Date.now() - stepStart, ...(last.reason === "spoken limit" ? { note: `stopped at the spoken limit (${SPOKEN_WORD_LIMIT} words)` } : {}) });
     reply = content;
