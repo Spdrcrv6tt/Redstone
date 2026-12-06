@@ -39,10 +39,14 @@ export const CodeBlock = memo(function CodeBlock({ code, info, streaming, messag
       return;
     }
     let live = true;
-    void import("@/lib/highlight").then(async ({ loadParser, highlightLines }) => {
-      const parser = await loadParser(lang, path);
-      if (live) setLines(highlightLines(code, parser));
-    });
+    void import("@/lib/highlight")
+      .then(async ({ loadParser, highlightLines }) => {
+        const parser = await loadParser(lang, path);
+        if (live) setLines(highlightLines(code, parser));
+      })
+      .catch(() => {
+        /* not loaded (offline, or a deploy since this page opened): the code stays plain */
+      });
     return () => {
       live = false;
     };

@@ -13,7 +13,28 @@ import { SettingsDialog } from "./SettingsDialog";
 import { EmptyState } from "./EmptyState";
 
 // The code panel carries the whole CodeMirror editor; it loads when the panel first opens, not with the page.
-const CodePanel = dynamic(() => import("./CodePanel").then((m) => m.CodePanel), { ssr: false });
+// If it can't load (offline, or a deploy removed the file since this page opened), it says so instead of taking the
+// page down: the app has no error boundary.
+const CodePanel = dynamic(
+  () =>
+    import("./CodePanel").then(
+      (m) => m.CodePanel,
+      () => PanelUnavailable,
+    ),
+  { ssr: false },
+);
+
+function PanelUnavailable() {
+  const closePanel = useUi((s) => s.closePanel);
+  return (
+    <MessageBar intent="warning" style={{ margin: 12, alignSelf: "flex-start" }}>
+      <MessageBarBody>The code panel didn&apos;t load. Reload the page to open it.</MessageBarBody>
+      <MessageBarActions containerAction={<Button appearance="transparent" icon={<DismissRegular />} aria-label="Close" onClick={closePanel} />}>
+        <Button onClick={() => location.reload()}>Reload</Button>
+      </MessageBarActions>
+    </MessageBar>
+  );
+}
 
 const useStyles = makeStyles({
   shell: {
