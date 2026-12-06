@@ -171,16 +171,16 @@ export const useChat = create<ChatState>()((set, get) => {
     }
 
     if (ac?.signal.aborted) return;
-    const partial = ended ? null : get().live?.message;
-    set({ live: null });
+    // The reply stays on screen as it arrived until the saved copy replaces it: it used to vanish until the reload
+    // came back, and for good when that reload failed on a bad connection.
+    const last = get().live?.message;
+    const { messages, activeId } = get();
+    const keep = last && activeId === conversationId && !messages.some((m) => m.id === last.id);
+    set({ live: null, ...(keep ? { messages: [...messages, last] } : {}) });
     if (ended) upsertMeta({ ...(get().metas.find((m) => m.id === conversationId) ?? ({} as ConversationSummary)), activeTurn: null, updatedAt: Date.now() });
     const fresh = await reloadMessages(conversationId);
-    if (!ended) {
-      // Gave up before the turn ended (the server is out of reach): keep what arrived on screen, and keep trying.
-      const { messages, activeId } = get();
-      if (!fresh && partial && activeId === conversationId && !messages.some((m) => m.id === partial.id)) set({ messages: [...messages, partial] });
-      void catchUp(conversationId);
-    }
+    // Gave up before the turn ended (the server out of reach), or the saved copy didn't load: keep trying.
+    if (!ended || !fresh) void catchUp(conversationId);
     void api.models().then((d) => set({ loadedModels: d.loaded })).catch(() => undefined);
   }
 
