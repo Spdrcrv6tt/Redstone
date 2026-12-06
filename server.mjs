@@ -16,7 +16,8 @@ import next from "next";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3000);
-// Loopback only: cloudflared, the deploy checks and the evals all come in on 127.0.0.1. REDSTONE_HOST overrides it.
+// Loopback only: cloudflared, the deploy checks and the evals all come in on 127.0.0.1. REDSTONE_HOST overrides it,
+// but it must still take 127.0.0.1 (0.0.0.0 does): the voice worker and the socket sign-in check call back there.
 const host = process.env.REDSTONE_HOST?.trim() || "127.0.0.1";
 const dataDir = process.env.REDSTONE_DATA_DIR?.trim() || "D:\\OLLAMA_HOST\\redstone-data";
 const LIVE_PATH = "/api/voice/live";

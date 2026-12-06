@@ -5,7 +5,7 @@ import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from ".
 import { formatRun, runPython } from "./runner";
 import * as store from "./store";
 import { StatusTracker } from "./thinking-status";
-import { hasCjk, mendSlips, SlipGuard, slipNote } from "./slips";
+import { inCode, mayWantCjk, mendSlips, SlipGuard, slipNote } from "./slips";
 import { imageSearch, readPage, webSearch } from "./web";
 import type {
   ChatEvent,
@@ -483,7 +483,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
 
   let wrote = false; // any reply text sent to the user this turn
   // Mend words that slip into Chinese, unless the user writes Chinese, Japanese or Korean themselves.
-  const slipCheck = !messages.some((m) => m.role === "user" && hasCjk(m.content ?? ""));
+  const slipCheck = !messages.some((m) => m.role === "user" && mayWantCjk(m.content ?? ""));
   let rescued = false;
   for (let step = 0; ; step++) {
     const stepStart = Date.now();
@@ -546,7 +546,13 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
           };
           for await (const chunk of chatStream(mendBody, signal)) answer += chunk.message?.content ?? "";
           return answer;
-        });
+        }, (i) => inCode(content, before.length + i));
+        // Stopped during the mend (which swallows its own errors): show what was held as written and stop here, as
+        // a stop mid-stream does, so no tool call from this step runs after Stop.
+        if (signal.aborted) {
+          emit({ t: "content", d: held.text });
+          signal.throwIfAborted();
+        }
         content = before + text;
         if (text) emit({ t: "content", d: text });
         debug.steps.push({ step: -2, toolCalls: [], ms: Date.now() - mendStart, note: mended.length ? `mended ${mended.join("; ")}` : "slip left as written" });

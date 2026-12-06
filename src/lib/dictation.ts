@@ -97,21 +97,27 @@ let session: {
   done: boolean;
   timer?: ReturnType<typeof setTimeout>;
 } | null = null;
+// A start waits on the mic (and the permission prompt) before it has a session. `starting` keeps a second tap from
+// starting a second one meanwhile, and cancel() bumps `attempt` so a start that is no longer wanted gives up.
+let starting = false;
+let attempt = 0;
 
 export class DictationError extends Error {}
 
 export const useDictation = create<DictationState>()((set, get) => {
-  function finish(text: string | null) {
-    const s = session;
+  /** Ends session `s` (and only that one), handing its text to its own onFinal unless cancelled (null). */
+  function finish(s: typeof session, text: string | null) {
     if (!s || s.done) return;
     s.done = true;
-    session = null;
     clearTimeout(s.timer);
     s.stream.getTracks().forEach((t) => t.stop());
     void s.ctx.close().catch(() => undefined);
     if (s.ws.readyState <= WebSocket.OPEN) s.ws.close();
-    dictationLevels.fill(0);
-    set({ active: false, finishing: false, heard: "", stable: 0 });
+    if (session === s) {
+      session = null;
+      dictationLevels.fill(0);
+      set({ active: false, finishing: false, heard: "", stable: 0 });
+    }
     if (text !== null) s.onFinal(text.trim());
   }
 
@@ -122,93 +128,14 @@ export const useDictation = create<DictationState>()((set, get) => {
     stable: 0,
     startedAt: 0,
 
-    async start({ conversationId, settings, onFinal }) {
-      if (get().active) return;
-      if (!navigator.mediaDevices?.getUserMedia) throw new DictationError("This browser can't record from a microphone here.");
-      let stream: MediaStream;
+    async start(opts) {
+      if (get().active || starting) return;
+      starting = true;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            channelCount: 1,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-      } catch (e) {
-        const denied = e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError");
-        throw new DictationError(denied ? "Allow microphone access for this site to dictate." : "No microphone was found.");
-      }
-      const ctx = new AudioContext();
-      // Safari starts a context made after an await suspended.
-      void ctx.resume().catch(() => undefined);
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-      try {
-        await ctx.audioWorklet.addModule(url);
-      } catch {
-        stream.getTracks().forEach((t) => t.stop());
-        void ctx.close();
-        throw new DictationError("This browser can't process microphone audio.");
+        await begin(opts, ++attempt);
       } finally {
-        URL.revokeObjectURL(url);
+        starting = false;
       }
-      const node = new AudioWorkletNode(ctx, "redstone-pcm");
-      ctx.createMediaStreamSource(stream).connect(node);
-
-      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/voice/dictate`);
-      ws.binaryType = "arraybuffer";
-      const pending: ArrayBuffer[] = [];
-      session = { ws, ctx, stream, onFinal, done: false };
-      const mine = session;
-      let heard = "";
-
-      node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
-        if (mine.done) return;
-        const db = 20 * Math.log10(Math.max(e.data.rms, 1e-5));
-        dictationLevels.push(Math.max(0, Math.min(1, (db + 55) / 40)));
-        dictationLevels.shift();
-        if (get().finishing) return;
-        if (ws.readyState === WebSocket.OPEN) ws.send(e.data.pcm);
-        else pending.push(e.data.pcm);
-      };
-      ws.onopen = () => {
-        ws.send(
-          JSON.stringify({
-            t: "hello",
-            ...(conversationId ? { conversationId } : {}),
-            settings,
-          }),
-        );
-        for (const p of pending.splice(0)) ws.send(p);
-        if (get().finishing) ws.send(JSON.stringify({ t: "stop" }));
-      };
-      ws.onmessage = (e) => {
-        if (typeof e.data !== "string") return;
-        let msg: { t?: string; text?: string; stable?: number };
-        try {
-          msg = JSON.parse(e.data);
-        } catch {
-          return;
-        }
-        if (msg.t === "partial" && typeof msg.text === "string") {
-          heard = msg.text;
-          const stable = typeof msg.stable === "number" ? msg.stable : [...msg.text].length;
-          if (mine === session) set({ heard, stable });
-        } else if (msg.t === "final") {
-          finish(typeof msg.text === "string" ? msg.text : heard);
-        }
-      };
-      ws.onclose = () => {
-        // Closed before a final (refused, or the connection dropped): keep what was heard.
-        if (!mine.done) finish(heard);
-      };
-      set({
-        active: true,
-        finishing: false,
-        heard: "",
-        stable: 0,
-        startedAt: Date.now(),
-      });
     },
 
     stop() {
@@ -217,17 +144,118 @@ export const useDictation = create<DictationState>()((set, get) => {
       set({ finishing: true });
       if (s.ws.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify({ t: "stop" }));
       // The clean-up takes about a second; don't wait forever on it.
-      s.timer = setTimeout(() => finish(get().heard), 10_000);
-      if (s.ws.readyState !== WebSocket.OPEN && s.ws.readyState !== WebSocket.CONNECTING) finish(get().heard);
+      s.timer = setTimeout(() => finish(s, get().heard), 10_000);
+      if (s.ws.readyState !== WebSocket.OPEN && s.ws.readyState !== WebSocket.CONNECTING) finish(s, get().heard);
     },
 
     cancel() {
       const s = session;
-      if (!s) return;
+      if (!s) {
+        attempt++; // a start still waiting on the mic gives up
+        return;
+      }
       if (s.ws.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify({ t: "cancel" }));
-      finish(null);
+      finish(s, null);
     },
   };
+
+  async function begin({ conversationId, settings, onFinal }: Start, ticket: number) {
+    if (!navigator.mediaDevices?.getUserMedia) throw new DictationError("This browser can't record from a microphone here.");
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    } catch (e) {
+      const denied = e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError");
+      throw new DictationError(denied ? "Allow microphone access for this site to dictate." : "No microphone was found.");
+    }
+    if (ticket !== attempt) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const ctx = new AudioContext();
+    // Safari starts a context made after an await suspended.
+    void ctx.resume().catch(() => undefined);
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    try {
+      await ctx.audioWorklet.addModule(url);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      void ctx.close();
+      throw new DictationError("This browser can't process microphone audio.");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    if (ticket !== attempt) {
+      stream.getTracks().forEach((t) => t.stop());
+      void ctx.close().catch(() => undefined);
+      return;
+    }
+    const node = new AudioWorkletNode(ctx, "redstone-pcm");
+    ctx.createMediaStreamSource(stream).connect(node);
+
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/voice/dictate`);
+    ws.binaryType = "arraybuffer";
+    const pending: ArrayBuffer[] = [];
+    session = { ws, ctx, stream, onFinal, done: false };
+    const mine = session;
+    let heard = "";
+
+    node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => {
+      if (mine.done) return;
+      const db = 20 * Math.log10(Math.max(e.data.rms, 1e-5));
+      dictationLevels.push(Math.max(0, Math.min(1, (db + 55) / 40)));
+      dictationLevels.shift();
+      if (get().finishing) return;
+      if (ws.readyState === WebSocket.OPEN) ws.send(e.data.pcm);
+      else pending.push(e.data.pcm);
+    };
+    ws.onopen = () => {
+      ws.send(
+        JSON.stringify({
+          t: "hello",
+          ...(conversationId ? { conversationId } : {}),
+          settings,
+        }),
+      );
+      for (const p of pending.splice(0)) ws.send(p);
+      if (get().finishing) ws.send(JSON.stringify({ t: "stop" }));
+    };
+    ws.onmessage = (e) => {
+      if (typeof e.data !== "string") return;
+      let msg: { t?: string; text?: string; stable?: number };
+      try {
+        msg = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (msg.t === "partial" && typeof msg.text === "string") {
+        heard = msg.text;
+        const stable = typeof msg.stable === "number" ? msg.stable : [...msg.text].length;
+        if (mine === session) set({ heard, stable });
+      } else if (msg.t === "final") {
+        finish(mine, typeof msg.text === "string" ? msg.text : heard);
+      }
+    };
+    ws.onclose = () => {
+      // Closed before a final (refused, or the connection dropped): keep what was heard.
+      if (!mine.done) finish(mine, heard);
+    };
+    set({
+      active: true,
+      finishing: false,
+      heard: "",
+      stable: 0,
+      startedAt: Date.now(),
+    });
+
+  }
 });
 
 /** Joins dictated text onto what was already in the box. */

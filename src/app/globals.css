@@ -83,6 +83,8 @@ body {
   color: var(--rs-ink);
   font-family: var(--rs-font);
   -webkit-font-smoothing: antialiased;
+  /* A sideways swipe opens or closes the chat list (lib/swipe.ts), not the browser's back and forward. */
+  overscroll-behavior-x: none;
 }
 
 .app-root {
