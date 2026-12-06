@@ -28,12 +28,16 @@ def speakable(text: str) -> str:
 
 
 class Segmenter:
-    """Feed streamed text; get back complete sentences as soon as they end."""
+    """Feed streamed text; get back complete sentences as soon as they end. The first words of a reply go at the
+    first clause break of two words or more instead ("Good question," then the rest), so the voice starts while
+    the first sentence is still being written and synthesized: Kokoro takes 0.3 to 0.6 s for a whole sentence and
+    about 0.15 s for a short clause."""
 
     def __init__(self) -> None:
         self.buf = ""
         self.in_code = False
         self.said_code = False
+        self.first = True
 
     def feed(self, delta: str) -> list[str]:
         self.buf += delta
@@ -44,6 +48,7 @@ class Segmenter:
                 break
             if seg:
                 out.append(seg)
+                self.first = False
         return out
 
     def flush(self) -> list[str]:
@@ -72,6 +77,8 @@ class Segmenter:
         fence = b.find(_FENCE)
         limit = fence if fence >= 0 else len(b)
         cut = self._boundary(b[:limit])
+        if cut is None and self.first:
+            cut = self._clause(b[:limit])
         if cut is not None:
             seg, self.buf = b[:cut], b[cut:]
             return speakable(seg)
@@ -80,6 +87,18 @@ class Segmenter:
             self.buf = b[fence + 3 :]
             self.in_code = True
             return before
+        return None
+
+    @staticmethod
+    def _clause(b: str) -> int | None:
+        """Index just past a comma, semicolon, colon or dash that closes a clause of two words or more."""
+        for m in re.finditer(r"[,;:]\s+|\s[—–]\s+", b):
+            head = b[: m.start()]
+            # Not inside markup that the rest of the sentence closes.
+            if head.count("**") % 2 or head.count("`") % 2 or head.count("[") != head.count("]"):
+                return None
+            if len(head.split()) >= 2:
+                return m.end()
         return None
 
     @staticmethod
