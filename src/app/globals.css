@@ -1321,3 +1321,15 @@ body {
     max-width: 150px;
   }
 }
+
+/* Dialogs in the rounder shape of the rest of the redesign (Fluent's are squarer). */
+body .fui-DialogSurface {
+  border-radius: 24px;
+}
+body .fui-DialogSurface .fui-Button {
+  border-radius: 999px;
+}
+body .fui-DialogSurface :is(.fui-Input, .fui-Dropdown, .fui-Textarea) {
+  border-radius: 12px;
+  overflow: hidden;
+}
