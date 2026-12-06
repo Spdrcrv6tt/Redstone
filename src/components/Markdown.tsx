@@ -16,7 +16,10 @@ interface MdNode {
   children?: MdNode[];
 }
 
-/** Turns "[3]" in prose into a citation link to the reply's third source. */
+/**
+ * Turns "[3]" in prose into a citation link to the reply's third source. The space before a marker goes into the
+ * link ("-sp"), so a marker with no source behind it (the model cited without searching) can vanish cleanly.
+ */
 function remarkCitations() {
   return (tree: MdNode) => {
     const walk = (node: MdNode) => {
@@ -28,8 +31,11 @@ function remarkCitations() {
           let last = 0;
           let m: RegExpExecArray | null;
           while ((m = re.exec(child.value))) {
-            if (m.index > last) out.push({ type: "text", value: child.value.slice(last, m.index) });
-            out.push({ type: "link", url: `#cite-${m[1]}`, children: [{ type: "text", value: m[1] }] });
+            let before = child.value.slice(last, m.index);
+            const spaced = before.endsWith(" ");
+            if (spaced) before = before.slice(0, -1);
+            if (before) out.push({ type: "text", value: before });
+            out.push({ type: "link", url: `#cite-${m[1]}${spaced ? "-sp" : ""}`, children: [{ type: "text", value: m[1] }] });
             last = m.index + m[0].length;
           }
           if (last < child.value.length) out.push({ type: "text", value: child.value.slice(last) });
@@ -46,10 +52,12 @@ function remarkCitations() {
 
 function Anchor({ href, children }: { href?: string; children?: React.ReactNode }) {
   const sources = useContext(SourcesContext);
-  if (href?.startsWith("#cite-")) {
-    const n = Number(href.slice(6));
+  const cite = href ? /^#cite-(\d+)(-sp)?$/.exec(href) : null;
+  if (cite) {
+    const n = Number(cite[1]);
     const src = sources[n - 1];
-    if (!src) return <>[{children}]</>;
+    // No such source: the reply cited without searching, or past its results. Show nothing.
+    if (!src) return null;
     let host = "";
     try {
       host = new URL(src.url).hostname.replace(/^www\./, "");
@@ -57,9 +65,12 @@ function Anchor({ href, children }: { href?: string; children?: React.ReactNode 
       /* keep empty */
     }
     return (
-      <a className="cite" href={src.url} target="_blank" rel="noreferrer" title={`${src.title}\n${host}`}>
-        {n}
-      </a>
+      <>
+        {cite[2] && " "}
+        <a className="cite" href={src.url} target="_blank" rel="noreferrer" title={`${src.title}\n${host}`}>
+          {n}
+        </a>
+      </>
     );
   }
   const external = !!href && /^https?:/i.test(href);
