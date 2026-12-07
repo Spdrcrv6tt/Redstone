@@ -185,11 +185,6 @@ const SPOKEN_TOOL_NOTE = "(Live voice: tell them what matters from this in two o
 /** Sent once when a turn is about to end with nothing written for the user (see the tool loop). */
 const ANSWER_NOW =
   "[Note, not from the user: no more tools are available for this reply. Answer their last message now from what you already have, and say briefly what you couldn't check.]";
-/** The newest part of a long text, at most `maxChars`, starting at a line. */
-function newest(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  return text.slice(text.indexOf("\n", text.length - maxChars) + 1 || text.length - maxChars);
-}
 
 /**
  * Instructions the user gave earlier in this chat that hold for every reply ("call me Captain from now on", "keep
@@ -490,8 +485,6 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   // Mend words that slip into Chinese, unless the user writes Chinese, Japanese or Korean themselves.
   const slipCheck = !messages.some((m) => m.role === "user" && mayWantCjk(m.content ?? ""));
   let rescued = false;
-  let thinkOff = false; // the rescue after thinking ran out answers without thinking again
-  let prefill: OllamaMessage | null = null; // that rescue's thinking, handed back as the start of its reply
   for (let step = 0; ; step++) {
     const stepStart = Date.now();
     const finalStep = step >= config.maxToolSteps;
@@ -500,7 +493,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
       messages,
       keep_alive: config.keepAlive,
       options,
-      ...(thinkOff ? { think: false } : think !== undefined ? { think } : {}),
+      ...(think !== undefined ? { think } : {}),
       ...(tools.length && !finalStep ? { tools: toolDefs(tools) } : {}),
     };
 
@@ -583,27 +576,8 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
       // seven tool calls in 126 s, then an empty reply.
       if (!wrote && !imageJobs && !rescued && !signal.aborted) {
         rescued = true;
-        if (last.reason === "length" && thinking.trim() && model.capabilities.includes("thinking")) {
-          // It thought until it ran out of room (num_predict) without writing a word. Asked again the plain way, it
-          // starts over and runs out again: seen Dec 6, a hard coding question got two 5-minute passes of thinking and
-          // an empty reply. Instead its thinking goes back as the start of its reply, with thinking off, so it writes
-          // the answer straight from it, the way a thinking budget ends. Tested on that question: the answer began
-          // 13 s later and was done in 61 s. Room for the thinking: the context less the prompt and ~8K tokens for
-          // the answer, at ~3 characters a token.
-          const room = Math.min(150_000, Math.max(0, (ctx - fit.estimated - 8_192) * 3));
-          if (room >= 2_000) {
-            prefill = { role: "assistant", content: "", thinking: newest(thinking, room) };
-            messages.push(prefill);
-          } else {
-            messages.push({ role: "user", content: ANSWER_NOW });
-          }
-          thinkOff = true;
-          emit({ t: "status", text: "Writing the answer" });
-          debug.steps[debug.steps.length - 1].note = "thinking ran out of room; answering from it, without thinking again";
-        } else {
-          messages.push({ role: "user", content: ANSWER_NOW });
-          debug.steps[debug.steps.length - 1].note = "nothing written; asked for the answer without tools";
-        }
+        messages.push({ role: "user", content: ANSWER_NOW });
+        debug.steps[debug.steps.length - 1].note = "nothing written; asked for the answer without tools";
         step = Math.max(step, config.maxToolSteps - 1);
         continue;
       }
@@ -617,8 +591,6 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     const results = await runCalls(calls);
     for (const r of results) messages.push({ role: "tool", tool_name: r.name, content: req.spoken ? `${r.content}\n\n${SPOKEN_TOOL_NOTE}` : r.content });
   }
-  // The memory check below adds the reply as its own assistant message; the empty start of it goes.
-  if (prefill) messages.splice(messages.indexOf(prefill), 1);
 
   // The reply is finished: say so now, so the apps show it and Live speaks its last sentence without waiting on
   // the memory check below (a save it makes still arrives as a tool event before turn_end).
