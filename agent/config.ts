@@ -9,10 +9,12 @@ export const DATA = process.env.REDSTONE_AGENT_DATA || path.join(HOME, ".redston
 /** Where the handshake file goes, so the Redstone server (another account) can find and authenticate to us. */
 export const SHARED = process.env.REDSTONE_DATA_DIR || "D:\\OLLAMA_HOST\\redstone-data";
 export const OLLAMA = (process.env.REDSTONE_OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
-export const MODEL = process.env.REDSTONE_CODE_MODEL || "qwen4:35b-a3b-64k";
-/** The window of the shared model tag (its Modelfile sets num_ctx 131072 since Dec 5, 2026; the name kept "-64k" so
- *  saved settings and sessions still match). Everyone must use the same size, or Ollama reloads the model. */
-export const CONTEXT = Number(process.env.REDSTONE_CODE_CONTEXT || 131072);
+/** Qwen3.8 27B since Dec 7, 2026: on Aider's polyglot exercises (agent/eval/README.md) it solved 12 of 16 against
+ *  Qwen4's 8, and it fits on the 4090 whole (17 GB). Redstone chat and Live still use Qwen4. */
+export const MODEL = process.env.REDSTONE_CODE_MODEL || "qwen3.8:27b-64k";
+/** The model tag's window (its Modelfile sets num_ctx 65536). Keep it equal to the Modelfile's, or Ollama reloads
+ *  the model. */
+export const CONTEXT = Number(process.env.REDSTONE_CODE_CONTEXT || 65536);
 export const PORT = Number(process.env.REDSTONE_AGENT_PORT || 3020);
 export const KEEP_ALIVE = "30m";
 /** The toolbox Python (a uv venv): first on PATH in the agent's shells, with the libraries the skills use and the

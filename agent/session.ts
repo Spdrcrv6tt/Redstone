@@ -199,6 +199,12 @@ export class Session {
       : [];
     meta.status = "idle"; // a restart ends whatever was running
     meta.contextLimit = CONTEXT;
+    // A session saved on an earlier model carries on with the current one (and its prompt says so).
+    if (meta.model !== MODEL) {
+      const sys = history[0];
+      if (sys?.role === "system" && typeof sys.content === "string") sys.content = sys.content.split(meta.model).join(MODEL);
+      meta.model = MODEL;
+    }
     return new Session(meta, history, events);
   }
 
