@@ -59,6 +59,12 @@ exercises (31/38 with them). The rerun blocks Exercism, GitHub copies and the gr
 | qwen3.8:27b-64k (dense) | 4/16 | 12/16 | 9/10 | 3/6 | 62 min | 95 tok/s | 17 GB, all on GPU |
 | qwen4:35b-a3b-64k (MoE, current) | 2/16 | 8/16 | 6/10 | 2/6 | 64 min | 91 tok/s | 37 GB, 54% on GPU |
 | qwen3-coder:30b-64k (MoE coder) | 3/16 | 8/16 | 6/10 | 2/6 | 28 min | 144 tok/s | all on GPU |
+| qwen3-coder-next 80B-A3B, Unsloth UD-Q3_K_XL | 6/16 | 11/16 | 7/10 | 4/6 | 46 min | 60 tok/s | 37 GB, 61% on GPU |
+
+The 80B ran the next morning (Dec 7, 08:09) from the GGUF on Hugging Face, imported with the `qwen3-coder` renderer
+and parser of Ollama's own `qwen3-coder-next` (its library has no 3-bit tag). It had the most first-try passes and the
+shortest median (74 s a task, against 141 s for qwen3.8), but it has no vision and no thinking, and takes twice
+qwen3.8's memory.
 
 Qwen3-Coder never looked anything up, so its full 38 stands at 13/38 (5 on the first try); it often looped past 100
 tool calls. Qwen3.8 solved hangman and simple-linked-list, which the other two missed, and came within 4 of 54 tests
