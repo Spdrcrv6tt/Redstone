@@ -84,6 +84,9 @@ interface Run {
 
 const sessions = new Map<string, Session>();
 const dir = (id: string) => path.join(DATA, "sessions", id);
+/** Ollama's errors for a tool call the model wrote malformed (its XML/JSON tool-call parsers). Seen Dec 7, 2026:
+ *  "expected element type <function> but have <parameter>". */
+export const BAD_TOOL_CALL = /expected element type|XML syntax error|error parsing tool call|failed to parse (?:tool|function)/i;
 const toolChars = new Map<unknown, number>();
 const fixedChars = (tools: unknown) => {
   let n = toolChars.get(tools);
@@ -596,7 +599,20 @@ export class Session {
   }
 
   /** One model call, streamed. For the session's own steps, thinking and text go to the apps as they arrive. */
+  /** One model step. A reply whose tool call Ollama can't parse (the model wrote it malformed, e.g. "expected
+   *  element type <function> but have <parameter>") is a sampling slip, not a dead end: ask again, twice at most. */
   private async chat(messages: Msg[], signal: AbortSignal, tools: unknown[] | null, quiet: boolean) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.chatOnce(messages, signal, tools, quiet);
+      } catch (e) {
+        if (attempt >= 2 || signal.aborted || !BAD_TOOL_CALL.test((e as Error).message)) throw e;
+        this.partial = { text: "", thinking: "" };
+      }
+    }
+  }
+
+  private async chatOnce(messages: Msg[], signal: AbortSignal, tools: unknown[] | null, quiet: boolean) {
     const body: Record<string, unknown> = {
       model: this.meta.model,
       messages: wire(messages),

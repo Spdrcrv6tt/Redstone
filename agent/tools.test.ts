@@ -385,3 +385,11 @@ test("checkWord: the finish check's VERIFIED never reaches John", async () => {
   assert.equal(checkWord("Verified the output against the spec."), "Verified the output against the spec.");
   assert.equal(checkWord("The memo is done."), "The memo is done.");
 });
+
+test("BAD_TOOL_CALL: Ollama's malformed tool-call errors are retried, other errors are not", async () => {
+  const { BAD_TOOL_CALL } = await import("./session.ts");
+  assert.ok(BAD_TOOL_CALL.test("expected element type <function> but have <parameter>"));
+  assert.ok(BAD_TOOL_CALL.test("XML syntax error on line 3: unexpected EOF"));
+  assert.ok(!BAD_TOOL_CALL.test('model "qwen4:35b" not found, try pulling it first'));
+  assert.ok(!BAD_TOOL_CALL.test("The connection to Ollama dropped in the middle of a reply"));
+});
