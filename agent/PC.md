@@ -18,9 +18,15 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
 - Stop processes only by a PID you've checked (`Stop-Process -Id <pid> -Force` in the powershell tool), never by name.
 
 ## Programs
-- Node 22 (`node`, `npm`, `npx`), Python 3.14 (`python`), uv (`~/.local/bin/uv.exe`) for venvs, git and `gh`
-  (GitHub CLI, signed in; John's repos are under Spdrcrv6tt), 7-Zip (`C:\Program Files\7-Zip\7z.exe`), GIMP 3.
+- Node 22 (`node`, `npm`, `npx`), uv (`~/.local/bin/uv.exe`) for venvs, git and `gh` (GitHub CLI, signed in;
+  John's repos are under Spdrcrv6tt), 7-Zip (`C:\Program Files\7-Zip\7z.exe`), GIMP 3, Microsoft Office (Word,
+  Excel, PowerPoint).
+- `python` in your shells is the toolbox (Python 3.12 venv at `~/.redstone/code/py`) with the libraries the skills
+  use and the kits from `agent/kit` (`pcbart`, `look`). System Python 3.14 is `C:\Python314\python.exe`.
+  Rebuild or repair the toolbox: `python agent/kit/setup_toolbox.py` from the Redstone repo.
+- `python -m look <file or URL>`: PNGs of PDFs, Office files, web pages, SVG, 3D models, KiCad boards, images.
 - Headless Chrome screenshots of a web page: `node ~/Nord/tools/shot.mjs <url> <outPrefix>` (phone and desktop PNGs).
+- Playbooks for common jobs are skills (`agent/skills`); load one with the skill tool.
 
 ## 3D models and CAD
 - **OpenSCAD** (best for parts): `"/c/Program Files/OpenSCAD/openscad.exe"`.
@@ -36,20 +42,20 @@ You run as John's user with full access. Shell tools: Git Bash (`bash`) and Wind
   (`scene.cycles.device = 'CPU'`, 32 samples, 1280x720) through the hub with `--mem 8`.
 - **Preview any STL** (from Blender, downloads, anywhere): write `import("model.stl");` into view.scad and run
   `openscad -o view.png --imgsize=1200,900 --autocenter --viewall view.scad`, then `read view.png`.
-- **Python CAD** (build123d / CadQuery) isn't installed; make a venv with uv and `pip install build123d` if a
-  task needs real fillets and B-rep solids.
+- **Python CAD**: build123d is in the toolbox (real fillets, B-rep solids, STEP export); see the cad-3d skill.
 - **3D printing**: Flashforge Adventurer 5M. Slice with portable OrcaSlicer 2.5.1 in `D:\Downloads\OrcaSlicer_2.5.1`
   and John's AD5M profile; the exact CLI and the required thumbnail step are in the memory note
   `reference_3d_printing.md`. Never send anything to the printer without asking John.
-- **PCBs**: KiCad 10 portable in `D:\Downloads\KiCad_10.0.8`; read `reference_kicad10.md` first.
+- **PCBs**: KiCad 10 portable in `D:\Downloads\KiCad_10.0.8`; read `reference_kicad10.md` first. Art boards
+  (business cards, badges): the pcb-art skill and its `pcbart` kit.
 
 ## Documents
 - **PDF**: write an HTML page (CSS for layout and print sizing: `@page { size: letter; margin: 0.5in }`), then
   `"/c/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --no-pdf-header-footer --print-to-pdf="C:\\full\\path\\out.pdf" "file:///C:/full/path/page.html"`.
-  To check it, screenshot the HTML (`node ~/Nord/tools/shot.mjs file:///C:/full/path/page.html C:\\full\\path\\check`)
-  and read the PNG.
-- Word, Excel, PowerPoint files: make a venv with uv and `pip install python-docx openpyxl python-pptx` as needed.
-- Web pages you build: check them with `shot.mjs` (above) and look at the PNGs before saying they're done.
+  To check it, `python -m look out.pdf` and read the PNGs. See the pdf skill.
+- Word, Excel, PowerPoint files: python-docx, openpyxl and python-pptx are in the toolbox; `python -m look` renders
+  them through Office. See the office-docs skill.
+- Web pages you build: `python -m look page.html` (or a URL) and look at the PNGs before saying they're done.
 
 ## Images
 - AI-generated images are not available to you: ComfyUI and other image models would stall the GPU you run

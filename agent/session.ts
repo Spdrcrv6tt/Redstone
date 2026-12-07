@@ -27,8 +27,8 @@ import {
   THINK_LIMIT,
 } from "./config.ts";
 import { clearOld, estimate, fit, recentSteps, Spill, transcript, wire, type Msg, type ToolCall } from "./context.ts";
-import { COMPACT_PROMPT, systemPrompt, taskPrompt } from "./prompt.ts";
-import { IMPLS, TASK_TOOL_DEFS, TOOL_DEFS, type Todo, type ToolContext, type ToolResult } from "./tools.ts";
+import { COMPACT_PROMPT, FINISH_CHECK, systemPrompt, taskPrompt } from "./prompt.ts";
+import { IMPLS, TASK_TOOL_DEFS, TOOL_DEFS, type ShellRun, type Todo, type ToolContext, type ToolResult } from "./tools.ts";
 
 export type Think = false | "low" | "medium" | "high";
 export type Mode = "auto";
@@ -165,6 +165,8 @@ export class Session {
   private queue: string[] = [];
   private abort: AbortController | null = null;
   private seen = new Map<string, number>();
+  /** Recent shell commands (session and helpers), so a file they changed is known to be the agent's own doing. */
+  private shellRuns: ShellRun[] = [];
   /** Reads still in the model's context (cleared with old results), so an unchanged file isn't sent twice. */
   private reads = new Map<string, number>();
   private spill: Spill;
@@ -298,6 +300,7 @@ export class Session {
         session.meta.cwd = d;
       },
       seen: this.seen,
+      shellRuns: this.shellRuns,
       signal,
       todo: (items: Todo[]) => {
         this.meta.todos = items;
@@ -327,6 +330,7 @@ export class Session {
         cwd = d;
       },
       seen: new Map(),
+      shellRuns: this.shellRuns,
       signal,
       todo: () => undefined,
       get screen() {
@@ -345,6 +349,9 @@ export class Session {
     const main = !run.parent;
     let nudges = 0;
     let last = "";
+    // Tool calls in this request, and whether the work was checked before answering.
+    let worked = 0;
+    let checked = false;
     for (let step = 0; step < run.maxSteps; step++) {
       if (signal.aborted) return last;
       await this.fitContext(run, signal);
@@ -377,10 +384,48 @@ export class Session {
         if (main) this.emit({ t: "error", message: "The model kept thinking without acting, so this stopped. Send a message to steer it.", at: Date.now() });
         return last;
       }
-      if (!reply.calls.length) return last;
+      if (!reply.calls.length) {
+        // About to answer after real work: one check of the work against the request first (FINISH_CHECK). When it
+        // holds, the check leaves no trace and the answer stands; when it doesn't, it carries on like any step.
+        if (main && !checked && worked >= 3 && !signal.aborted) {
+          checked = true;
+          const mark = run.history.length;
+          run.history.push({ role: "user", content: FINISH_CHECK });
+          const t0 = Date.now();
+          const v = await this.chat(run.history, signal, run.tools, true);
+          this.learn(run, v.promptTokens);
+          if (signal.aborted) return last;
+          if (!v.calls.length && (!v.text || /^\W*VERIFIED\b/i.test(v.text))) {
+            run.history.splice(mark);
+            this.save();
+            return last;
+          }
+          const step: Msg = { role: "assistant", content: v.text };
+          if (v.calls.length) step.tool_calls = v.calls;
+          run.history.push(step);
+          if (v.text) last = v.text;
+          this.emit({ t: "assistant", text: v.text, thinking: v.thinking || undefined, ms: Date.now() - t0, tokens: v.tokens, tps: v.tps, at: Date.now() });
+          this.save();
+          if (!v.calls.length) return last;
+          worked += v.calls.length;
+          if (!(await this.runCalls(run, v.calls, signal))) return last;
+          continue;
+        }
+        return last;
+      }
+      worked += reply.calls.length;
+      if (!(await this.runCalls(run, reply.calls, signal))) return last;
+    }
+    if (main) this.emit({ t: "error", message: `Stopped after ${run.maxSteps} steps. Send a message to keep going.`, at: Date.now() });
+    return last;
+  }
 
-      for (const call of reply.calls) {
-        if (signal.aborted) return last;
+  /** Run one step's tool calls in order. Returns false if the turn was stopped. */
+  private async runCalls(run: Run, calls: ToolCall[], signal: AbortSignal): Promise<boolean> {
+    const main = !run.parent;
+    {
+      for (const call of calls) {
+        if (signal.aborted) return false;
         const name = call.function.name;
         let args: Record<string, unknown> = {};
         try {
@@ -416,8 +461,7 @@ export class Session {
         if (main) this.save();
       }
     }
-    if (main) this.emit({ t: "error", message: `Stopped after ${run.maxSteps} steps. Send a message to keep going.`, at: Date.now() });
-    return last;
+    return true;
   }
 
   /** The context this run's next call would take, in real tokens as far as we can tell. */

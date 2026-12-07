@@ -3,10 +3,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, promises as fs, realpathSync } from "node:fs";
 import path from "node:path";
-import { BASH, BUDGET, MAX_TOOL_OUTPUT, RG } from "./config.ts";
+import { BASH, BUDGET, MAX_TOOL_OUTPUT, RG, SKILLS_DIR, TOOLBOX } from "./config.ts";
 import { fit, htmlToText, outline, type SpillFn } from "./context.ts";
 import { computerAction, IMAGE_EXT, imageFile, screenshot, type ScreenMap } from "./desktop.ts";
 import { blockedCommand, blockedContent, blockedPath, blockedUrl } from "./guard.ts";
+import { loadSkill } from "./skills.ts";
 
 export interface ToolContext {
   cwd: string;
@@ -21,6 +22,34 @@ export interface ToolContext {
   spill: SpillFn;
   /** Reads whose result is still in the model's context: file|offset|limit -> the file's modified time. */
   reads: Map<string, number>;
+  /** This session's recent shell commands, so a file they changed isn't blamed on someone else. */
+  shellRuns?: ShellRun[];
+}
+
+export interface ShellRun {
+  name: "bash" | "powershell";
+  command: string;
+  start: number;
+  end: number;
+}
+
+function noteRun(ctx: ToolContext, name: ShellRun["name"], command: string, start: number) {
+  if (!ctx.shellRuns) return;
+  ctx.shellRuns.push({ name, command, start, end: Date.now() });
+  if (ctx.shellRuns.length > 60) ctx.shellRuns.splice(0, ctx.shellRuns.length - 60);
+}
+
+/** The shells' environment: the toolbox Python first on PATH (python and pip are the toolbox's, with the kits),
+ *  and UTF-8 for Python's console output, so a printed check mark doesn't crash a script on cp1252. */
+function shellEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", ...extra };
+  const scripts = path.join(TOOLBOX, "Scripts");
+  if (existsSync(scripts)) {
+    const key = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "Path";
+    env[key] = `${scripts};${env[key] ?? ""}`;
+    env.VIRTUAL_ENV = TOOLBOX;
+  }
+  return env;
 }
 
 export interface Todo {
@@ -92,7 +121,7 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   return new Promise<ToolResult>((done) => {
     const child = spawn(BASH, ["--noprofile", "--norc", "-c", script], {
       cwd: ctx.cwd,
-      env: { ...process.env, CI: "1", TERM: "dumb", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0" },
+      env: shellEnv({ CI: "1", TERM: "dumb", GIT_PAGER: "cat", PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }),
       windowsHide: true,
       // No keyboard: anything that waits for input (a y/n prompt, a bare `cmd`) gets end-of-input instead of hanging.
       stdio: ["ignore", "pipe", "pipe"],
@@ -160,6 +189,7 @@ async function bash(args: Record<string, unknown>, ctx: ToolContext): Promise<To
       clearTimeout(timer);
       clearTimeout(fallback);
       ctx.signal.removeEventListener("abort", onAbort);
+      noteRun(ctx, "bash", command, started);
       out = out.replace(new RegExp(`^${PID_MARK}\\d+\\r?\\n?`), "");
       const i = out.lastIndexOf(CWD_MARK);
       if (i >= 0) {
@@ -204,6 +234,7 @@ if ($global:__failed) { exit 1 }`;
   return new Promise<ToolResult>((done) => {
     const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
       cwd: ctx.cwd,
+      env: shellEnv(),
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -227,6 +258,7 @@ if ($global:__failed) { exit 1 }`;
     child.on("close", (code) => {
       clearTimeout(timer);
       ctx.signal.removeEventListener("abort", onAbort);
+      noteRun(ctx, "powershell", command, started);
       const i = out.lastIndexOf(PS_MARK);
       if (i >= 0) {
         const dir = out.slice(i + PS_MARK.length).trim().split(/\r?\n/)[0];
@@ -319,14 +351,23 @@ async function read(args: Record<string, unknown>, ctx: ToolContext): Promise<To
 }
 
 /** Overwriting needs a read first; an edit doesn't (its exact-match old_string already proves it knows the
- *  text), but either one is refused if the file changed since it was last read. */
-async function mustHaveRead(p: string, ctx: ToolContext, forEdit = false): Promise<string | null> {
-  if (!existsSync(p)) return null;
+ *  text). If the file changed since it was last read, the answer says who changed it: one of this session's own
+ *  commands (then an edit still goes through, since old_string must match the current text) or something else. */
+async function mustHaveRead(p: string, ctx: ToolContext, forEdit = false): Promise<{ problem?: string; note?: string }> {
+  if (!existsSync(p)) return {};
   const seen = ctx.seen.get(fileKey(p));
-  if (seen === undefined) return forEdit ? null : `Read ${p} before overwriting it (or use edit for a change).`;
+  if (seen === undefined) return forEdit ? {} : { problem: `Read ${p} before overwriting it (or use edit for a change).` };
   const now = (await fs.stat(p)).mtimeMs;
-  if (Math.abs(now - seen) > 1) return `${p} changed since you read it. Read it again before changing it.`;
-  return null;
+  if (Math.abs(now - seen) <= 1) return {};
+  const run = [...(ctx.shellRuns ?? [])].reverse().find((r) => now >= r.start - 1500 && now <= r.end + 1500);
+  if (run) {
+    const when = new Date(run.end).toLocaleTimeString("en-US", { hour12: false });
+    const cmd = run.command.replace(/\s+/g, " ").slice(0, 90);
+    const who = `your own ${run.name} command at ${when} (${cmd}${run.command.length > 90 ? "..." : ""})`;
+    if (forEdit) return { note: `Note: ${p} had changed since you last read it, through ${who}; the edit matched its current text. Change source files with edit, not with scripts that rewrite them.` };
+    return { problem: `${p} changed since you read it, through ${who}. Nobody else is editing it. Read it again, then write.` };
+  }
+  return { problem: `${p} changed since you read it, and not through one of your commands (a program you started in the background, an editor, or John). Read it again before changing it.` };
 }
 
 async function write(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
@@ -336,7 +377,7 @@ async function write(args: Record<string, unknown>, ctx: ToolContext): Promise<T
   if (typeof args.content !== "string") return { ok: false, output: "content is required." };
   const banned = blockedContent(args.content);
   if (banned) return { ok: false, output: `Blocked: ${banned}.` };
-  const problem = await mustHaveRead(p, ctx);
+  const { problem } = await mustHaveRead(p, ctx);
   if (problem) return { ok: false, output: problem };
   const existed = existsSync(p);
   const before = existed ? await fs.readFile(p, "utf8") : "";
@@ -364,7 +405,7 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const blocked = blockedPath(p);
   if (blocked) return { ok: false, output: `Blocked: ${blocked}.` };
   if (!existsSync(p)) return { ok: false, output: `No such file: ${p}. Use write to create it.` };
-  const problem = await mustHaveRead(p, ctx, true);
+  const { problem, note } = await mustHaveRead(p, ctx, true);
   if (problem) return { ok: false, output: problem };
   let oldText = str(args.old_string);
   let newText = str(args.new_string);
@@ -393,7 +434,7 @@ async function edit(args: Record<string, unknown>, ctx: ToolContext): Promise<To
   const snippet = shown.slice(from - 1, to).map((l, i) => `${from + i}\t${l}`).join("\n");
   return {
     ok: true,
-    output: `Edited ${p}${n > 1 ? ` (${n} places)` : ""}. Now around line ${startLine}:\n${clip(snippet, BUDGET.editSnippet)}`,
+    output: `Edited ${p}${n > 1 ? ` (${n} places)` : ""}. Now around line ${startLine}:\n${clip(snippet, BUDGET.editSnippet)}${note ? `\n${note}` : ""}`,
     meta: { path: p, line: startLine, old: oldText.slice(0, 20_000), new: newText.slice(0, 20_000), count: args.replace_all === true ? n : 1 },
   };
 }
@@ -644,7 +685,13 @@ async function webSearch(args: Record<string, unknown>, ctx: ToolContext): Promi
   return { ok: false, output: `No results (${tried.join("; ")}). Try other words, or web_fetch a site directly.` };
 }
 
+async function skill(args: Record<string, unknown>): Promise<ToolResult> {
+  const r = loadSkill(str(args.name).trim(), SKILLS_DIR);
+  return { ok: r.ok, output: r.text, meta: { skill: str(args.name).trim() } };
+}
+
 export const IMPLS: Record<string, Impl> = {
+  skill,
   bash,
   powershell,
   read,
@@ -666,6 +713,12 @@ const fn = (name: string, description: string, properties: Record<string, unknow
 
 /** Tool schemas sent with every request. Never change them per request: they're part of the cached prefix. */
 export const TOOL_DEFS = [
+  fn(
+    "skill",
+    "Load a playbook for a kind of job (the list is in your instructions): the tested way to do it on this PC, its helper code and the checks that prove it's done. Load it before you start that kind of job, and follow it.",
+    { name: { type: "string", description: "The skill's name, for example pcb-art." } },
+    ["name"]
+  ),
   fn(
     "bash",
     "Run a command in Git Bash on this Windows PC (POSIX syntax; git, node, python, npm, the hub work too). Git Bash turns /X arguments into paths, so Windows commands with /switches (taskkill, tasklist, cmd /c, schtasks, robocopy) go in the powershell tool. The working directory carries over between calls; environment changes don't. Default timeout 120 s, max 600.",

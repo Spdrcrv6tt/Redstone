@@ -3,6 +3,7 @@
 import { memo, useMemo, useState } from "react";
 import { Spinner } from "@fluentui/react-components";
 import {
+  BookOpenRegular,
   ChevronRightRegular,
   DocumentAddRegular,
   DocumentEditRegular,
@@ -21,6 +22,7 @@ import { TodoItems } from "./TodoList";
 type ToolItem = Extract<Item, { k: "tool" }>;
 
 const NAMES: Record<string, string> = {
+  skill: "Skill",
   bash: "Bash",
   powershell: "PowerShell",
   read: "Read",
@@ -51,6 +53,8 @@ function Icon({ name, created }: { name: string; created?: boolean }) {
       return <TaskListLtrRegular />;
     case "web_fetch":
       return <GlobeRegular />;
+    case "skill":
+      return <BookOpenRegular />;
     default:
       return <WindowConsoleRegular />;
   }
@@ -88,6 +92,8 @@ function summary(t: ToolItem): { text: string; full: string } {
     }
     case "web_fetch":
       return { text: str(a.url), full: str(a.url) };
+    case "skill":
+      return { text: str(a.name), full: str(a.name) };
     case "todo_write": {
       const items = todosOf(t);
       const done = items.filter((i) => i.status === "completed").length;

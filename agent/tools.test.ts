@@ -313,3 +313,50 @@ test("grep shows 80 lines and saves the rest; paths are relative to the folder s
   const g = await IMPLS.glob({ pattern: "**/*.txt", path: "gr" }, ctx());
   assert.match(g.output, /\nsub[\\/]many\.txt$/);
 });
+
+test("a file changed by the session's own command: edit goes through with a note, write says whose command it was", async () => {
+  const c = ctx({ shellRuns: [] });
+  await IMPLS.write({ path: "own.py", content: "x = 1\ny = 2\n" }, c);
+  await new Promise((r) => setTimeout(r, 20));
+  const b = await IMPLS.bash({ command: `python -c "p='own.py'; s=open(p).read(); open(p,'w').write(s.replace('x = 1','x = 10'))"` }, c);
+  assert.equal(b.ok, true, b.output);
+  const e = await IMPLS.edit({ path: "own.py", old_string: "y = 2", new_string: "y = 20" }, c);
+  assert.equal(e.ok, true, e.output);
+  assert.match(e.output, /your own bash command/);
+  assert.equal(readFileSync(path.join(dir, "own.py"), "utf8").replace(/\r\n/g, "\n"), "x = 10\ny = 20\n");
+  await new Promise((r) => setTimeout(r, 20));
+  await IMPLS.bash({ command: "echo 'z = 3' >> own.py" }, c);
+  const w = await IMPLS.write({ path: "own.py", content: "clobber\n" }, c);
+  assert.equal(w.ok, false);
+  assert.match(w.output, /your own bash command .*Nobody else is editing it/);
+});
+
+test("a file changed outside the session's commands is still refused, and says so", async () => {
+  const c = ctx({ shellRuns: [] });
+  await IMPLS.write({ path: "ext.txt", content: "one\n" }, c);
+  await new Promise((r) => setTimeout(r, 1700));
+  writeFileSync(path.join(dir, "ext.txt"), "one two\n");
+  const e = await IMPLS.edit({ path: "ext.txt", old_string: "two", new_string: "2" }, c);
+  assert.equal(e.ok, false);
+  assert.match(e.output, /not through one of your commands/);
+});
+
+test("skill tool: loads a playbook by name; an unknown name lists the skills", async () => {
+  const ok = await IMPLS.skill({ name: "pcb-art" }, ctx());
+  assert.equal(ok.ok, true);
+  assert.match(ok.output, /pcbart/);
+  assert.doesNotMatch(ok.output, /^---/m);
+  const bad = await IMPLS.skill({ name: "nope" }, ctx());
+  assert.equal(bad.ok, false);
+  assert.match(bad.output, /pcb-art/);
+});
+
+test("shells: python is the toolbox, with UTF-8 output", async () => {
+  const c = ctx();
+  const b = await IMPLS.bash({ command: `python -c "import sys, pcbart; print(sys.prefix); print('\u2713')"` }, c);
+  assert.equal(b.ok, true, b.output);
+  assert.match(b.output, /\.redstone[\\/]code[\\/]py/);
+  assert.match(b.output, /\u2713/);
+  const p = await IMPLS.powershell({ command: "python -c \"import sys; print(sys.prefix)\"" }, c);
+  assert.match(p.output, /\.redstone[\\/]code[\\/]py/);
+});

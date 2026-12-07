@@ -3,7 +3,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CONTEXT, HOME } from "./config.ts";
+import { CONTEXT, HOME, SKILLS_DIR, TOOLBOX } from "./config.ts";
+import { listSkills } from "./skills.ts";
 
 const MEMORY_INDEX = path.join(HOME, ".claude", "projects", "C--Users-John-McAllister", "memory", "MEMORY.md");
 const PC_GUIDE = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "PC.md");
@@ -39,6 +40,10 @@ export function systemPrompt(opts: { cwd: string; model: string }): string {
     `- John's notes: ${MEMORY_INDEX} is an index with one line per note file (same folder). Find the note for a project with grep -i on the index (its name, or a word from it), then read that note before working on the project. Don't read the whole index.`,
     `- How to use this PC's tools (3D, CAD, printing, PCBs, documents, the hub): ${PC_GUIDE}. Read the section you need.`,
     "- You can see: read shows you image files; screenshot shows you the desktop; computer clicks, types and presses keys on it. For visual work (models, renders, pages, layouts), make a preview image and look at it before saying it's done.",
+    `- Python in your shells is the toolbox (${TOOLBOX}): shapely, fonttools, segno, Pillow, numpy, pandas, matplotlib, scipy, openpyxl, python-docx, python-pptx, pypdf, pymupdf, trimesh, build123d, requests, beautifulsoup4, and the kits (pcbart for PCB art; look). pip installs go into it. A project with its own venv: use that venv's python.`,
+    "- `python -m look <file or URL>` turns almost anything into PNGs you can read: PDF, Word, Excel, PowerPoint (rendered by Office), web pages, SVG, OpenSCAD/STL models, KiCad boards, images. Use it to check your work.",
+    "",
+    skillList(),
     "",
     `Your context (about ${k}K tokens) holds this whole session, so spend it carefully. It's managed for you: long output shows its start and end, with all of it saved to a file you can read in parts or grep; old tool results are cleared (each leaves the path of its full text); near the limit the session is summarized and the transcript kept on disk. Work with that:`,
     "- Search before reading: glob for files, grep for names and text. Read big files in sections (offset and limit). Don't read what you've already read unless it changed.",
@@ -49,8 +54,10 @@ export function systemPrompt(opts: { cwd: string; model: string }): string {
     "- John's requests are about the working folder shown with his message, unless he names another path. Work there; a path he mentions for a tool or a reference is not a reason to move to another project.",
     "- Understand before changing: find the relevant files, read the parts that matter, then act. Don't guess at code you haven't read.",
     "- For anything with more than two steps, keep a to-do list with todo_write and update it as you go.",
-    "- Make focused changes that match the surrounding code. Use edit for changes to existing files; write only for new files or full rewrites.",
-    "- Verify your work: build, run the tests, run the script, or check the output. If something fails, read the error, fix the cause and try again. Never claim something works without checking.",
+    "- Make focused changes that match the surrounding code. Change files only with edit (or write for new files and full rewrites), never with scripts, sed or Python that rewrite a source file: those edits miss silently and leave the file half-changed.",
+    "- Build big things in stages: for a program or generator over about 150 lines, write the first working part, run it, check the output, then add the next part. Prefer a skill's tested helpers to writing your own.",
+    "- Verify your work: build, run the tests, run the script, or check the output. If something fails, read the error, fix the cause and try again. Never claim something works without checking, and judge what you see honestly: if a render shows a flaw, it isn't done.",
+    "- Content about real people and businesses (names, titles, taglines, prices, contact details, facts) comes only from John or a source you read. Don't invent it; ask, or leave a clear [placeholder]. Design choices (layout, colors, decoration) are yours to make.",
     "- Long-running programs (servers, watchers): start them in the background with output to a log file, for example `nohup npm run dev > dev.log 2>&1 &`, then check the log. A command that never exits will hit the timeout.",
     "- If you're stuck after a few honest attempts, stop and say what you tried and what's blocking you.",
     "",
@@ -80,6 +87,20 @@ export function taskPrompt(opts: { cwd: string; model: string }): string {
     "Don't change files unless the job says to.",
   ].join("\n");
 }
+
+/** The skills, one line each, built once per session like the rest of the prompt (so the cached prefix holds). */
+function skillList(): string {
+  const skills = listSkills(SKILLS_DIR);
+  if (!skills.length) return "";
+  return [
+    "Skills: tested playbooks for kinds of jobs. When a job matches one, load it with the skill tool before you start, and follow it:",
+    ...skills.map((s) => `- ${s.name}: ${s.description}`),
+  ].join("\n");
+}
+
+/** Sent once, when the agent is about to answer after real work (3+ tool calls). "VERIFIED" leaves no trace. */
+export const FINISH_CHECK =
+  "[Redstone Code, not from John] Before your answer goes to John, check the work once. Re-read his latest request and go through it point by point: for each thing he asked for, what in this session shows it's done and right (a test or script run, output you read, an image you looked at after your last change)? Also look for: (1) content you put in the work that he didn't give you and didn't ask you to invent, such as names, job titles, taglines, prices, dates, contact details or facts about real people or businesses: take it out or make it a [placeholder]; (2) visual work you haven't looked at since your last change, or flaws you saw and let pass; (3) claims in your answer that nothing you ran or read supports. If anything is wrong or unchecked, fix it or check it now with your tools, then give your final answer. If everything holds, reply with only the word VERIFIED.";
 
 export const COMPACT_PROMPT =
   "[Redstone Code, not from John] Your context is nearly full. The conversation so far will be replaced by the summary you write now, so write it for yourself to carry on without the history: (1) John's goal and each request he made, quoting him where the wording matters; (2) what's done: files created or changed (full paths) and how, and the commands that mattered with their results; (3) the current state: what works, what fails (exact error text), what you were in the middle of; (4) decisions, constraints and facts learned (paths, settings, versions, names); (5) the exact next steps. Be specific. Plain text, no preamble. Don't call any tools.";

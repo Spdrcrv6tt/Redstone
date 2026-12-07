@@ -56,7 +56,7 @@ Saved events carry `seq` (0, 1, 2, ...); `delta` and `ping` are live only and ha
 | `user` | `text` | A message from John. |
 | `delta` | `kind: "text" \| "thinking"`, `d` | Live piece of the reply being written. On attach mid-reply you first get the whole partial text as one delta. |
 | `assistant` | `text`, `thinking?`, `ms`, `tokens?`, `tps?` | A finished model step. Replaces the deltas since the previous saved event. `text` may be empty when the step only called tools. |
-| `tool` | `id`, `name`, `args` | A tool started. Names: `bash`, `powershell`, `read`, `write`, `edit`, `glob`, `grep`, `todo_write`, `web_fetch`. |
+| `tool` | `id`, `name`, `args` | A tool started. Names: `skill`, `bash`, `powershell`, `read`, `write`, `edit`, `glob`, `grep`, `todo_write`, `task`, `web_search`, `web_fetch`, `screenshot`, `computer`. |
 | `tool_result` | `id`, `name`, `ok`, `output`, `meta?` | It finished. `output` is what the model saw (cut to 6000 chars). |
 | `todo` | `items` | The to-do list changed (whole list). |
 | `status` | `status: "idle" \| "running"` | Working or waiting for John. |

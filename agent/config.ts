@@ -15,6 +15,11 @@ export const MODEL = process.env.REDSTONE_CODE_MODEL || "qwen4:35b-a3b-64k";
 export const CONTEXT = Number(process.env.REDSTONE_CODE_CONTEXT || 131072);
 export const PORT = Number(process.env.REDSTONE_AGENT_PORT || 3020);
 export const KEEP_ALIVE = "30m";
+/** The toolbox Python (a uv venv): first on PATH in the agent's shells, with the libraries the skills use and the
+ *  kits in agent/kit on its import path. Set up by agent/kit/setup_toolbox.py. */
+export const TOOLBOX = process.env.REDSTONE_TOOLBOX || path.join(HOME, ".redstone", "code", "py");
+/** Playbooks the skill tool loads (agent/skills/<name>.md). */
+export const SKILLS_DIR = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "skills");
 
 function firstExisting(paths: string[]): string | null {
   for (const p of paths) if (p && existsSync(p)) return p;
