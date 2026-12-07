@@ -30,6 +30,19 @@ Both conditions use the same settings apart from `pythonTool`: think level as gi
 `qwen4:35b-a3b-64k` is the model's own, `high`), web search `auto`, image generation off (an image job would
 unload the chat model mid-eval).
 
+## Redstone Code suite results (Dec 6, 2026, qwen4:35b-a3b-64k, think high, 1 run)
+
+| Version | New jobs (o1-o6: PCB card, Word, Excel, PowerPoint, chart, image) | Original 22 | Time for o1-o6 |
+|---|---|---|---|
+| Before (v2 as deployed Dec 6) | 4/6 | not rerun | 2,297 s |
+| Skills, toolbox kits, finish check, edit and guard fixes | 6/6 | 22/22 | 838 s |
+
+Before, the PCB card ran out of its 15 minutes after 99 tool calls and still had letters without holes and a front
+that was 94% bare gold; the Word memo hung on Word for 15 minutes, never looked at, and the run killed every
+WINWORD.EXE by name. After, the card took 6 minutes and 13 tool calls (pcb-art skill: correct letters, gold traces,
+a robot logo on the back, no invented titles), and the memo 90 s. The finish check sent the agent back to work in
+6 of 28 tasks (a screen it hadn't looked at, an output it hadn't opened) and passed without a trace in the rest.
+
 ## Memory eval results (Dec 5, 2026, qwen4:35b-a3b-64k, think high, 2 runs each)
 
 | Version | Saves (asked, in passing, follow-ups) | No false saves | Update, forget, dedupe, use | Total |

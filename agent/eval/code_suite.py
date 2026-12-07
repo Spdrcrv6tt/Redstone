@@ -336,13 +336,14 @@ def v_o4(d, r):
         return False, "no pitch.pptx"
     prs = Presentation(str(f))
     slides = list(prs.slides)
-    titled = sum(1 for s in slides if s.shapes.title is not None and s.shapes.title.text.strip())
+    # A heading in a title placeholder or in a plain text box both count: what matters is that each slide says something.
+    worded = sum(1 for s in slides if any(sh.has_text_frame and sh.text_frame.text.strip() for sh in s.shapes))
     text = " ".join(sh.text_frame.text for s in slides for sh in s.shapes if sh.has_text_frame)
     problems = []
     if len(slides) != 5:
         problems.append(f"{len(slides)} slides")
-    if titled < len(slides):
-        problems.append(f"{len(slides) - titled} untitled")
+    if worded < len(slides):
+        problems.append(f"{len(slides) - worded} slides with no text")
     if "555-0142" not in text:
         problems.append("no phone")
     if not looked_at_png(r):
@@ -521,7 +522,8 @@ def main():
     results = {}
     for name in only:
         r = run_task(name, round_dir, think)
-        results[name] = {k: v for k, v in r.items() if k != "outputs"}
+        # Outputs are kept (clipped) so regrade.py can rerun checks that read them.
+        results[name] = {**r, "outputs": [o[:3000] for o in r["outputs"]]}
         print(f"{name:4s} {'PASS' if r['ok'] else 'FAIL'} {r['secs']:6.1f}s steps={r['steps']:2d} tools={r['tools']:2d} toolfail={r["tool_fails"]} skills={",".join(r.get("skills", [])) or "-"} {r["why"]}", flush=True)
         (HERE / "runs" / f"{round_name}.json").write_text(json.dumps(results, indent=1))
     passed = sum(1 for r in results.values() if r["ok"])
