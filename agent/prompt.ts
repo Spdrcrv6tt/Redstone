@@ -100,7 +100,17 @@ function skillList(): string {
 
 /** Sent once, when the agent is about to answer after real work (3+ tool calls). "VERIFIED" leaves no trace. */
 export const FINISH_CHECK =
-  "[Redstone Code, not from John] Before your answer goes to John, check the work once. Re-read his latest request and go through it point by point: for each thing he asked for, what in this session shows it's done and right (a test or script run, output you read, an image you looked at after your last change)? Also look for: (1) content you put in the work that he didn't give you and didn't ask you to invent, such as names, job titles, taglines, prices, dates, contact details or facts about real people or businesses: take it out or make it a [placeholder]; (2) visual work you haven't looked at since your last change, or flaws you saw and let pass; (3) claims in your answer that nothing you ran or read supports. If anything is wrong or unchecked, fix it or check it now with your tools, then give your final answer. If everything holds, reply with only the word VERIFIED.";
+  "[Redstone Code, not from John] Before your answer goes to John, check the work once. Re-read his latest request and go through it point by point: for each thing he asked for, what in this session shows it's done and right (a test or script run, output you read, an image you looked at after your last change)? Also look for: (1) content you put in the work that he didn't give you and didn't ask you to invent, such as names, job titles, taglines, prices, dates, contact details or facts about real people or businesses: take it out or make it a [placeholder]; (2) visual work you haven't looked at since your last change, or flaws you saw and let pass; (3) claims in your answer that nothing you ran or read supports. If anything is wrong or unchecked, fix it or check it now with your tools, then give John your final answer in plain words (not the word VERIFIED). If everything holds, reply with only the word VERIFIED.";
+
+/** Shown in place of a bare "VERIFIED" that reached John after the check sent the model back to its tools. */
+export const CHECKED_LINE = "Checked it again; everything holds.";
+
+/** A reply with the check's word taken off (the all-caps VERIFIED, at the start or the end), for John's eyes. */
+export function checkWord(text: string): string {
+  const out = text.replace(/^[\s*_`"'.:-]*VERIFIED\b[\s.:;,!*_`"'-]*/, "").replace(/[\s.:;,!*_`"'-]*\bVERIFIED[\s.!*_`"']*$/, "").trim();
+  if (out === text.trim()) return text;
+  return out ? out[0].toUpperCase() + out.slice(1) : "";
+}
 
 export const COMPACT_PROMPT =
   "[Redstone Code, not from John] Your context is nearly full. The conversation so far will be replaced by the summary you write now, so write it for yourself to carry on without the history: (1) John's goal and each request he made, quoting him where the wording matters; (2) what's done: files created or changed (full paths) and how, and the commands that mattered with their results; (3) the current state: what works, what fails (exact error text), what you were in the middle of; (4) decisions, constraints and facts learned (paths, settings, versions, names); (5) the exact next steps. Be specific. Plain text, no preamble. Don't call any tools.";

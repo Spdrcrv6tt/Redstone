@@ -27,7 +27,7 @@ import {
   THINK_LIMIT,
 } from "./config.ts";
 import { clearOld, estimate, fit, recentSteps, Spill, transcript, wire, type Msg, type ToolCall } from "./context.ts";
-import { COMPACT_PROMPT, FINISH_CHECK, systemPrompt, taskPrompt } from "./prompt.ts";
+import { CHECKED_LINE, checkWord, COMPACT_PROMPT, FINISH_CHECK, systemPrompt, taskPrompt } from "./prompt.ts";
 import { IMPLS, TASK_TOOL_DEFS, TOOL_DEFS, type ShellRun, type Todo, type ToolContext, type ToolResult } from "./tools.ts";
 
 export type Think = false | "low" | "medium" | "high";
@@ -352,6 +352,8 @@ export class Session {
     // Tool calls in this request, and whether the work was checked before answering.
     let worked = 0;
     let checked = false;
+    // The answer John had before the check sent the model back to work (it may end on the check's bare "VERIFIED").
+    let beforeCheck: string | null = null;
     for (let step = 0; step < run.maxSteps; step++) {
       if (signal.aborted) return last;
       await this.fitContext(run, signal);
@@ -360,11 +362,20 @@ export class Session {
       const reply = await this.chat(run.history, signal, run.wrapUp ? null : run.tools, !main);
       this.learn(run, reply.promptTokens);
       if (main && reply.promptTokens !== undefined) this.meta.promptTokens = reply.promptTokens + (reply.tokens ?? 0);
+      let bare = false;
+      if (beforeCheck !== null && reply.text) {
+        // After checking with its tools, the model sometimes answers the check ("VERIFIED") instead of John.
+        const said = checkWord(reply.text);
+        if (said !== reply.text) {
+          bare = !said && !reply.calls.length;
+          reply.text = said || CHECKED_LINE;
+        }
+      }
       // Reasoning stays out of the history: the template would send every old block back on every step.
       const assistant: Msg = { role: "assistant", content: reply.text };
       if (reply.calls.length && !run.wrapUp) assistant.tool_calls = reply.calls;
       run.history.push(assistant);
-      if (reply.text) last = reply.text;
+      if (reply.text) last = bare && beforeCheck ? beforeCheck : reply.text;
       if (main) {
         this.partial = { text: "", thinking: "" };
         if (reply.text || reply.thinking)
@@ -400,6 +411,8 @@ export class Session {
             this.save();
             return last;
           }
+          beforeCheck = last;
+          v.text = checkWord(v.text);
           const step: Msg = { role: "assistant", content: v.text };
           if (v.calls.length) step.tool_calls = v.calls;
           run.history.push(step);

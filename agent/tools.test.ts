@@ -375,3 +375,13 @@ test("shells: python is the toolbox, with UTF-8 output", async () => {
   const p = await IMPLS.powershell({ command: "python -c \"import sys; print(sys.prefix)\"" }, c);
   assert.match(p.output, /\.redstone[\\/]code[\\/]py/);
 });
+
+test("checkWord: the finish check's VERIFIED never reaches John", async () => {
+  const { checkWord } = await import("./prompt.ts");
+  assert.equal(checkWord("VERIFIED"), "");
+  assert.equal(checkWord("**VERIFIED**"), "");
+  assert.equal(checkWord("VERIFIED. All 20 tests pass now."), "All 20 tests pass now.");
+  assert.equal(checkWord("all tests pass. VERIFIED"), "All tests pass");
+  assert.equal(checkWord("Verified the output against the spec."), "Verified the output against the spec.");
+  assert.equal(checkWord("The memo is done."), "The memo is done.");
+});
