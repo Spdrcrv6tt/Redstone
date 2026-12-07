@@ -73,7 +73,31 @@ function open(): DatabaseSync {
   // Each conversation keeps the memory list it started with (see memorySnapshot).
   const cols = db.prepare(`PRAGMA table_info(conversations)`).all() as { name: string }[];
   if (!cols.some((c) => c.name === "memory")) db.exec(`ALTER TABLE conversations ADD COLUMN memory TEXT`);
+  // A long chat's summary of its older messages (see summary.ts).
+  if (!cols.some((c) => c.name === "summary")) db.exec(`ALTER TABLE conversations ADD COLUMN summary TEXT`);
   return db;
+}
+
+/** A long chat's older messages, condensed: `count` stored messages from the start, checked by `digest`. */
+export interface ChatSummary {
+  text: string;
+  count: number;
+  digest: string;
+  createdAt: number;
+}
+
+export function getSummary(conversationId: string): ChatSummary | null {
+  const row = db().prepare(`SELECT summary FROM conversations WHERE id = ?`).get(conversationId) as { summary: string | null } | undefined;
+  if (!row?.summary) return null;
+  try {
+    return JSON.parse(row.summary) as ChatSummary;
+  } catch {
+    return null;
+  }
+}
+
+export function setSummary(conversationId: string, summary: ChatSummary | null): void {
+  db().prepare(`UPDATE conversations SET summary = ? WHERE id = ?`).run(summary ? JSON.stringify(summary) : null, conversationId);
 }
 
 // One connection per process, shared by every route bundle.

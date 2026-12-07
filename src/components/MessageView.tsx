@@ -119,6 +119,7 @@ function formatStats(st: TurnStats | undefined, model?: string): string {
   if (st?.tokensPerSecond) parts.push(`${st.tokensPerSecond} tok/s`);
   if (st?.firstTokenMs !== undefined) parts.push(`first token ${(st.firstTokenMs / 1000).toFixed(1)} s`);
   if (st?.promptTokens) parts.push(`${st.promptTokens.toLocaleString()}${st.contextLength ? ` of ${(st.contextLength / 1024).toFixed(0)}K` : ""} context`);
+  if (st?.summarizedMessages) parts.push(`${st.summarizedMessages} earlier messages summarized`);
   if (st?.trimmedMessages) parts.push(`${st.trimmedMessages} older messages left out`);
   return parts.join(", ");
 }

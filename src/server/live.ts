@@ -4,6 +4,7 @@ import { chatStream, getModel } from "./ollama";
 import { preparePrompt, toolDefs, toolsFor } from "./agent";
 import { liveText } from "./voice";
 import * as store from "./store";
+import { storedSummary } from "./summary";
 import { toRequestMessages } from "./turns";
 import type { TurnSettings } from "@/lib/types";
 
@@ -43,11 +44,13 @@ async function withPrefix(conversationId: string | null, settings: TurnSettings,
   if (!model) throw new Error(`The model "${settings.model}" isn't installed in Ollama.`);
   const history = conversationId ? store.getMessages(conversationId) : [];
   const memoryOn = settings.memory !== false;
-  const messages = await toRequestMessages(history, model.capabilities.includes("vision"), memoryOn);
+  // A long chat's summary too, as the reply sends it, so the check and the reply share Ollama's cached prefix.
+  const summary = storedSummary(conversationId, history);
+  const messages = await toRequestMessages(history.slice(summary?.count ?? 0), model.capabilities.includes("vision"), memoryOn);
   messages.push({ role: "user", content: heard });
   // The same memory snapshot as the reply, so the check and the reply share Ollama's cached prefix.
   const memories = memoryOn ? store.memorySnapshot(conversationId) : undefined;
-  const req = { ...settings, spoken, messages, memories };
+  const req = { ...settings, spoken, messages, memories, ...(summary ? { summary: summary.text } : {}) };
   const tools = toolsFor(req, model);
   const p = preparePrompt(req, model, tools, null);
   return {

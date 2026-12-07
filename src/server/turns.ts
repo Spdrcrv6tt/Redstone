@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { memoryResult, runChat } from "./agent";
 import { generateImage } from "./comfy";
 import * as store from "./store";
+import { withSummary } from "./summary";
 import { textAttachmentBlock } from "@/lib/attachments-format";
 import { applyEvent } from "@/lib/reduce";
 import type { ChatRequestMessage, ConversationMeta, ImageJobSpec, Message, ToolEvent, TurnEvent, TurnRequest } from "@/lib/types";
@@ -206,10 +207,18 @@ async function run(t: Turn, req: TurnRequest, history: Message[], imageOnly: { s
       const { getModel } = await import("./ollama");
       const model = await getModel(req.settings.model);
       const memoryOn = req.settings.memory !== false;
-      const messages = await toRequestMessages(history, !!model?.capabilities.includes("vision"), memoryOn);
+      const toRequest = (ms: Message[]) => toRequestMessages(ms, !!model?.capabilities.includes("vision"), memoryOn);
       try {
         const memories = memoryOn ? store.memorySnapshot(t.conversationId) : undefined;
-        await runChat({ ...req.settings, messages, memories, conversationId: t.conversationId }, emit, signal);
+        const base = { ...req.settings, messages: [], memories, conversationId: t.conversationId };
+        // A long chat sends a summary of its older messages instead of all of them (summary.ts).
+        const before = Date.now();
+        const fitted = model ? await withSummary(base, model, history, toRequest, emit, signal) : { messages: await toRequest(history) };
+        // The reply's timings count from the send, so a wait for the summary shows in them.
+        const waited = Date.now() - before;
+        const timed = (e: TurnEvent) =>
+          emit(e.t === "done" && waited > 500 ? { ...e, stats: { ...e.stats, ...(e.stats.firstTokenMs !== undefined ? { firstTokenMs: e.stats.firstTokenMs + waited } : {}), totalMs: (e.stats.totalMs ?? 0) + waited } } : e);
+        await runChat({ ...base, ...fitted }, timed, signal);
       } catch (e) {
         if (!signal.aborted) emit({ t: "error", message: e instanceof Error ? e.message : String(e) });
       }

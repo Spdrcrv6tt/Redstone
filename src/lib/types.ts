@@ -125,6 +125,8 @@ export interface TurnStats {
   contextLength?: number;
   /** Older messages left out so the prompt fit the context window. */
   trimmedMessages?: number;
+  /** Older messages the model saw as a summary instead (a long chat; see server/summary.ts). */
+  summarizedMessages?: number;
 }
 
 export interface Message {
@@ -188,6 +190,10 @@ export interface ChatRequest {
   memories?: MemoryEntry[];
   /** Where memories saved in this reply came from. */
   conversationId?: string;
+  /** A long chat's summary of its older messages, which `messages` then leaves out (server/summary.ts). */
+  summary?: string;
+  /** How many stored messages that summary stands in for. */
+  summarized?: number;
 }
 
 /** NDJSON events streamed from /api/chat. */

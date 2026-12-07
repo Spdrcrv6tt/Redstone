@@ -265,6 +265,15 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
       );
   }
   if (tools.includes("remember")) lines.push("", memoryPrompt(req.memories ?? [], req.displayName?.trim() || "The user"));
+  if (req.summary?.trim()) {
+    lines.push(
+      "",
+      "This is a long conversation. Its earlier messages are no longer shown to you; this is your summary of them, and the conversation continues after it:",
+      "<summary>",
+      req.summary.trim(),
+      "</summary>"
+    );
+  }
   if (preSearch?.length) {
     lines.push("", "Web results for the user's latest message (cite them as [n]):", formatSources(preSearch, 0));
   }
@@ -329,13 +338,25 @@ function formatSources(sources: Source[], offset: number): string {
 }
 
 /** Rough token estimate: 1 token per ~3.3 characters, plus a flat cost per image. */
-function estimateTokens(m: OllamaMessage): number {
+export function estimateTokens(m: OllamaMessage): number {
   return Math.ceil((m.content.length + (m.thinking?.length ?? 0)) / 3.3) + (m.images?.length ?? 0) * 800 + 8;
 }
 
-function fitToContext(system: string, history: OllamaMessage[], ctx: number, toolSchemaTokens: number) {
+/** Tokens of history that fit: the context less room for the reply, the tool schemas and the system prompt. */
+function historyRoom(ctx: number, system: string, toolSchemaTokens: number): number {
   const reserve = Math.min(16_384, Math.max(2048, Math.floor(ctx * 0.25)));
-  const budget = ctx - reserve - toolSchemaTokens - Math.ceil(system.length / 3.3);
+  return ctx - reserve - toolSchemaTokens - Math.ceil(system.length / 3.3);
+}
+
+/** The history budget a reply to `req` will have (what fitToContext trims to), for summary.ts. */
+export function historyBudget(req: ChatRequest, model: ModelInfo): { ctx: number; budget: number } {
+  const tools = toolsFor(req, model);
+  const ctx = req.numCtx || model.contextLength || 8192;
+  return { ctx, budget: historyRoom(ctx, systemPrompt(req, model, tools, null), tools.length * 120) };
+}
+
+function fitToContext(system: string, history: OllamaMessage[], ctx: number, toolSchemaTokens: number) {
+  const budget = historyRoom(ctx, system, toolSchemaTokens);
   const kept = [...history];
   let total = kept.reduce((n, m) => n + estimateTokens(m), 0);
   let trimmed = 0;
@@ -605,6 +626,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
       doneReason: last.reason,
       contextLength: ctx,
       trimmedMessages: fit.trimmed || undefined,
+      summarizedMessages: req.summarized || undefined,
     },
   });
 
