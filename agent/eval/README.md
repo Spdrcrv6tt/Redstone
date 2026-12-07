@@ -43,6 +43,27 @@ WINWORD.EXE by name. After, the card took 6 minutes and 13 tool calls (pcb-art s
 a robot logo on the back, no invented titles), and the memo 90 s. The finish check sent the agent back to work in
 6 of 28 tasks (a screen it hadn't looked at, an output it hadn't opened) and passed without a trace in the rest.
 
+## Coding model comparison (Dec 7, 2026, Aider polyglot exercises through Redstone Code)
+
+`coder_bench.py` gives the agent the hardest Exercism exercises (Aider's polyglot set) with the stub and instructions
+only, grades each against the hidden tests, and sends the failing output back for a second try, as Aider does. One
+model at a time on the 4090, 64K context (qwen4 at its usual 128K), thinking on where the model has it.
+
+The first pass let the agent use the web, and qwen4 fetched the published tests or reference solutions for 26 of 38
+exercises (31/38 with them). The rerun blocks Exercism, GitHub copies and the grader's folders through
+`REDSTONE_EVAL_BLOCK` (an eval-only guard pattern; unset on the real agent host). Clean results, the same 16 exercises
+(10 Python, 6 JavaScript, seed 7):
+
+| Model | Try 1 | Try 2 | Python | JavaScript | Time | Speed | VRAM |
+|---|---|---|---|---|---|---|---|
+| qwen3.8:27b-64k (dense) | 4/16 | 12/16 | 9/10 | 3/6 | 62 min | 95 tok/s | 17 GB, all on GPU |
+| qwen4:35b-a3b-64k (MoE, current) | 2/16 | 8/16 | 6/10 | 2/6 | 64 min | 91 tok/s | 37 GB, 54% on GPU |
+| qwen3-coder:30b-64k (MoE coder) | 3/16 | 8/16 | 6/10 | 2/6 | 28 min | 144 tok/s | all on GPU |
+
+Qwen3-Coder never looked anything up, so its full 38 stands at 13/38 (5 on the first try); it often looped past 100
+tool calls. Qwen3.8 solved hangman and simple-linked-list, which the other two missed, and came within 4 of 54 tests
+on forth (qwen4 missed 23). No malformed tool calls from any model in these rounds.
+
 ## Memory eval results (Dec 5, 2026, qwen4:35b-a3b-64k, think high, 2 runs each)
 
 | Version | Saves (asked, in passing, follow-ups) | No false saves | Update, forget, dedupe, use | Total |

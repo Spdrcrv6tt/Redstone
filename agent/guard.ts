@@ -53,8 +53,19 @@ const KILL_BY_NAME_RULE: Rule = {
 /** What a file may not contain: a script that drives ComfyUI (its address). Prose that names it is fine. */
 const CONTENT_RULES: Rule[] = [{ test: /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)["']?\s*[:,]\s*["']?8188\b/i, why: NO_COMFY }];
 
+/** Evals only: one more pattern (a regex in REDSTONE_EVAL_BLOCK) refused in commands, paths, URLs and web searches,
+ *  so a benchmark's public answers and tests can't be looked up. Unset on John's agent host. */
+const EVAL_BLOCK = process.env.REDSTONE_EVAL_BLOCK ? new RegExp(process.env.REDSTONE_EVAL_BLOCK, "i") : null;
+export const EVAL_WHY = "not available in this test: work from the instructions you were given, without looking up the exercise, its tests or other solutions";
+
+/** Why a web search is off limits (evals only), or null. */
+export function blockedSearch(query: string): string | null {
+  return EVAL_BLOCK?.test(query) ? EVAL_WHY : null;
+}
+
 /** Why a path is off limits, or null. */
 export function blockedPath(p: string): string | null {
+  if (EVAL_BLOCK?.test(p)) return EVAL_WHY;
   const full = path.resolve(p);
   for (const r of RULES) if (r.test.test(full) || r.test.test(p)) return r.why;
   if (GPU_RULES[0].test.test(full) || GPU_RULES[0].test.test(p)) return GPU_RULES[0].why;
@@ -63,6 +74,7 @@ export function blockedPath(p: string): string | null {
 
 /** Why a shell command is off limits, or null. Best effort: it looks for blocked paths in the text. */
 export function blockedCommand(cmd: string): string | null {
+  if (EVAL_BLOCK?.test(cmd)) return EVAL_WHY;
   for (const r of RULES) if (r.test.test(cmd)) return r.why;
   for (const r of GPU_RULES) if (r.test.test(cmd)) return r.why;
   if (INPUT_RULE.test.test(cmd)) return INPUT_RULE.why;
@@ -73,6 +85,7 @@ export function blockedCommand(cmd: string): string | null {
 
 /** Why a URL is off limits (ComfyUI, Ollama's model endpoints), or null. */
 export function blockedUrl(url: string): string | null {
+  if (EVAL_BLOCK?.test(url)) return EVAL_WHY;
   for (const r of GPU_RULES) if (r.test.test(url)) return r.why;
   return null;
 }

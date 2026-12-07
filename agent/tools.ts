@@ -6,7 +6,7 @@ import path from "node:path";
 import { BASH, BUDGET, MAX_TOOL_OUTPUT, RG, SKILLS_DIR, TOOLBOX } from "./config.ts";
 import { fit, htmlToText, outline, type SpillFn } from "./context.ts";
 import { computerAction, IMAGE_EXT, imageFile, screenshot, type ScreenMap } from "./desktop.ts";
-import { blockedCommand, blockedContent, blockedPath, blockedUrl } from "./guard.ts";
+import { blockedCommand, blockedContent, blockedPath, blockedSearch, blockedUrl } from "./guard.ts";
 import { loadSkill } from "./skills.ts";
 
 export interface ToolContext {
@@ -660,6 +660,8 @@ export const ENGINES: { name: string; url: (q: string) => string; parse: (html: 
 async function webSearch(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const query = str(args.query).trim();
   if (!query) return { ok: false, output: "query is required." };
+  const off = blockedSearch(query);
+  if (off) return { ok: false, output: `Blocked: ${off}.` };
   const tried: string[] = [];
   for (const engine of ENGINES) {
     try {
