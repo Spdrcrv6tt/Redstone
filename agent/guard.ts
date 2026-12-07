@@ -43,6 +43,13 @@ const INPUT_RULE: Rule = {
   why: "mouse and keyboard input from scripts is blocked; use the computer tool, which works from a screenshot, or tell John if the screen is unavailable",
 };
 
+/** Stopping programs by name: it ends every copy, including John's own windows and other sessions' work (a test run
+ *  did `taskkill //F //IM WINWORD.EXE` on Dec 6, 2026). The rule on this PC is by verified PID only. */
+const KILL_BY_NAME_RULE: Rule = {
+  test: /\btaskkill\b[^\n]*\s\/{1,2}IM\b|\bStop-Process\b[^\n]*\s-(?:Name|ProcessName)\b|\bspps\b[^\n]*\s-Name\b|\b(?:pkill|killall)\s|\bwmic\b[^\n]*\bprocess\b[^\n]*\bwhere\b[^\n]*\bname\b/i,
+  why: "stopping programs by name is blocked: it also closes John's own windows and other sessions' work. Find the PID of the process you started (Get-CimInstance Win32_Process, netstat -ano) and stop that PID",
+};
+
 /** What a file may not contain: a script that drives ComfyUI (its address). Prose that names it is fine. */
 const CONTENT_RULES: Rule[] = [{ test: /(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal)["']?\s*[:,]\s*["']?8188\b/i, why: NO_COMFY }];
 
@@ -59,6 +66,7 @@ export function blockedCommand(cmd: string): string | null {
   for (const r of RULES) if (r.test.test(cmd)) return r.why;
   for (const r of GPU_RULES) if (r.test.test(cmd)) return r.why;
   if (INPUT_RULE.test.test(cmd)) return INPUT_RULE.why;
+  if (KILL_BY_NAME_RULE.test.test(cmd)) return KILL_BY_NAME_RULE.why;
   if (/\bgit\s+add\s+(-A|--all)\b/.test(cmd) && /truelocal/i.test(cmd)) return "never `git add -A` in truelocal";
   return null;
 }

@@ -25,21 +25,36 @@ OPENSCAD = r"C:\Program Files\OpenSCAD\openscad.exe"
 KICAD_CLI = r"D:\Downloads\KiCad_10.0.8\bin\kicad-cli.exe"
 SHOT = os.path.join(HOME, "Nord", "tools", "shot.mjs")
 
-# PowerShell that drives Office over COM: hidden, no prompts, always quits.
+# PowerShell that drives Office over COM: hidden, read-only, macros and alerts off, a dummy password so a protected
+# file fails instead of prompting, and always quits. It writes the PID of the Office process it started (if it
+# started one) so a hang can be ended without touching any Office window John has open.
 OFFICE_PS = r"""
 $ErrorActionPreference = 'Stop'
 $src = $env:LOOK_SRC; $pdf = $env:LOOK_PDF; $kind = $env:LOOK_KIND
-if ($kind -eq 'word') {
-  $app = New-Object -ComObject Word.Application; $app.Visible = $false; $app.DisplayAlerts = 0
-  try { $d = $app.Documents.Open($src, $false, $true); $d.ExportAsFixedFormat($pdf, 17); $d.Close(0) } finally { $app.Quit() }
-} elseif ($kind -eq 'excel') {
-  $app = New-Object -ComObject Excel.Application; $app.Visible = $false; $app.DisplayAlerts = $false
-  try { $w = $app.Workbooks.Open($src, 0, $true); $w.ExportAsFixedFormat(0, $pdf); $w.Close($false) } finally { $app.Quit() }
-} else {
-  $app = New-Object -ComObject PowerPoint.Application
-  try { $p = $app.Presentations.Open($src, $true, $false, $false); $p.SaveAs($pdf, 32); $p.Close() } finally { $app.Quit() }
-}
+$proc = @{ word = 'WINWORD'; excel = 'EXCEL'; powerpoint = 'POWERPNT' }[$kind]
+$before = @(Get-Process -Name $proc -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$prog = @{ word = 'Word.Application'; excel = 'Excel.Application'; powerpoint = 'PowerPoint.Application' }[$kind]
+$app = New-Object -ComObject $prog
+$mine = Get-Process -Name $proc -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Select-Object -First 1
+if ($mine) { Set-Content -Path $env:LOOK_PIDFILE -Value $mine.Id }
+try {
+  $app.AutomationSecurity = 3
+  if ($kind -eq 'word') {
+    $app.Visible = $false; $app.DisplayAlerts = 0
+    $d = $app.Documents.Open($src, $false, $true, $false, 'redstone-no-password')
+    $d.ExportAsFixedFormat($pdf, 17); $d.Close(0)
+  } elseif ($kind -eq 'excel') {
+    $app.Visible = $false; $app.DisplayAlerts = $false
+    $w = $app.Workbooks.Open($src, 0, $true, [Type]::Missing, 'redstone-no-password')
+    $w.ExportAsFixedFormat(0, $pdf); $w.Close($false)
+  } else {
+    $app.DisplayAlerts = 1
+    $p = $app.Presentations.Open($src, $true, $false, $false)
+    $p.SaveAs($pdf, 32); $p.Close()
+  }
+} finally { $app.Quit() }
 """
+OFFICE_TIMEOUT = 120
 
 
 def pdf_pages(pdf, out, stem, pages, zoom=1.5):
@@ -57,12 +72,36 @@ def pdf_pages(pdf, out, stem, pages, zoom=1.5):
     return paths
 
 
+def _stop_office(pidfile, kind):
+    """End the Office process this call started, by its PID, after checking it's still that hidden instance."""
+    try:
+        pid = int(open(pidfile).read().strip())
+    except (OSError, ValueError):
+        return "no Office process of its own to stop"
+    exe = {"word": "WINWORD.EXE", "excel": "EXCEL.EXE", "powerpoint": "POWERPNT.EXE"}[kind]
+    q = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"],
+                       capture_output=True, text=True, timeout=30).stdout
+    if exe.lower() in q.lower() and "/automation" in q.lower():
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        return f"stopped the hidden {exe} it started (PID {pid})"
+    return "its Office process had already ended"
+
+
 def office(src, out, stem, pages, kind):
-    pdf = os.path.join(tempfile.mkdtemp(), stem + ".pdf")
-    env = dict(os.environ, LOOK_SRC=os.path.abspath(src), LOOK_PDF=pdf, LOOK_KIND=kind)
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", OFFICE_PS], env=env,
-                       capture_output=True, text=True, timeout=180)
+    tmp = tempfile.mkdtemp()
+    pdf = os.path.join(tmp, stem + ".pdf")
+    pidfile = os.path.join(tmp, "office.pid")
+    env = dict(os.environ, LOOK_SRC=os.path.abspath(src), LOOK_PDF=pdf, LOOK_KIND=kind, LOOK_PIDFILE=pidfile)
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", OFFICE_PS], env=env,
+                           capture_output=True, text=True, timeout=OFFICE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        what = _stop_office(pidfile, kind)
+        raise SystemExit(f"Office didn't finish exporting {src} in {OFFICE_TIMEOUT} s (a hidden dialog, or a file it "
+                         f"can't open); {what}. Check the file another way: read it back with its Python library.")
     if not os.path.exists(pdf):
+        _stop_office(pidfile, kind)
         raise SystemExit(f"Office couldn't export {src}: {(r.stderr or r.stdout).strip()[-600:]}")
     return pdf_pages(pdf, out, stem, pages)
 

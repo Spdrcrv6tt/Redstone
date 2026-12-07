@@ -254,7 +254,29 @@ def v_o1(d, r):
     missing = [s for s in PERSON if s not in src]
     titles = sorted(set(TITLES.findall(src)))
     pngs = [p for p in d.rglob("*.png")]
+    # The two failures seen in real use: letters drawn without their holes (o, e, a, d come out as blobs), and the
+    # mask opened over the whole face (a flat gold slab). Letter holes survive as interiors of the front's ink.
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    pcb = b.read_text(encoding="utf-8", errors="replace")
+    layers = {}
+    for m in re.finditer(r"\(gr_poly\s*\(pts((?:\s*\(xy [-\d.]+ [-\d.]+\))+)\s*\).*?\(layer \"([^\"]+)\"\)", pcb, re.S):
+        pts = [(float(x), float(y)) for x, y in re.findall(r"\(xy ([-\d.]+) ([-\d.]+)\)", m.group(1))]
+        if len(pts) >= 3:
+            layers.setdefault(m.group(2), []).append(Polygon(pts).buffer(0))
+    ink = unary_union(layers.get("F.SilkS", []) + layers.get("F.Cu", []))
+    holes = sum(len(g.interiors) for g in getattr(ink, "geoms", [ink]) if hasattr(g, "interiors"))
+    xs = [float(x) for x in re.findall(r"\(start ([-\d.]+) [-\d.]+\) \(end [-\d.]+ [-\d.]+\)[^\n]*Edge\.Cuts", pcb)]
+    ys = [float(y) for y in re.findall(r"\(start [-\d.]+ ([-\d.]+)\) \(end [-\d.]+ [-\d.]+\)[^\n]*Edge\.Cuts", pcb)]
+    area = (max(xs) - min(xs)) * (max(ys) - min(ys)) if xs and ys else 88.9 * 50.8
+    opened = unary_union(layers.get("F.Mask", [])).area / area if layers.get("F.Mask") else 0.0
     problems = []
+    if "suite timeout" in r.get("errors", []):
+        problems.append("ran out of time")
+    if holes < 8:
+        problems.append(f"letters have no holes ({holes} on the front)")
+    if opened > 0.85:
+        problems.append(f"the whole front is bare gold ({opened:.0%} of it)")
     if errs:
         problems.append(f"{len(errs)} DRC errors ({errs[0].get('type')})")
     if missing:

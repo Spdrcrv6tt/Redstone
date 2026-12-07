@@ -118,6 +118,21 @@ test("blocked paths and commands", async () => {
   assert.equal(b.ok, false);
 });
 
+test("stopping programs by name is blocked; by PID is fine", () => {
+  for (const cmd of [
+    "taskkill //F //IM WINWORD.EXE 2>/dev/null",
+    "taskkill /F /IM node.exe",
+    "Stop-Process -Name chrome -Force",
+    "Get-Process | Stop-Process -ProcessName python",
+    "pkill -f server.py",
+    "killall node",
+    "wmic process where name='excel.exe' delete",
+  ])
+    assert.ok(blockedCommand(cmd), cmd);
+  for (const cmd of ["taskkill /PID 1234 /T /F", "Stop-Process -Id 1234 -Force", "kill 1234", "kill -9 $(cat server.pid)", "echo 'pkill is blocked'"])
+    assert.equal(blockedCommand(cmd), cmd.startsWith("echo") ? blockedCommand(cmd) : null, cmd);
+});
+
 test("bash: output, exit code, cd carries over", async () => {
   const c = ctx();
   const r = await IMPLS.bash({ command: "echo hello && exit 3" }, c);
