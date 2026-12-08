@@ -25,7 +25,7 @@ export interface RemoteModel {
    * Vertex AI refuses a request that has both.
    */
   thinkingStyle?: "google";
-  /** Tool rounds in one reply (20 for online models unless set; local models keep config.maxToolSteps). */
+  /** Tool rounds in one reply (10 for online models unless set; local models keep config.maxToolSteps). */
   maxToolSteps?: number;
 }
 

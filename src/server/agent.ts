@@ -218,7 +218,16 @@ const ROUNDS_LEFT =
 const DRAW_NOW =
   "[Note, not from the user: the tool rounds are used up and nothing is saved yet. This one extra run must make and save what they asked for (with rsdraw for a part), from your best reading so far. No more measuring.]";
 /** The user's message asks for a drawing or a file the sandbox makes. */
-const WANTS_FILE = /(dxf|dwg|svg|stl|cad|drawing|blueprint|diagram|schematic|chart|plot|graph|floor ?plan|flowchart)/i;
+const WANTS_FILE = /\b(dxf|dwg|svg|stl|cad|drawing|blueprint|diagram|schematic|chart|plot|graph|floor ?plan|flowchart)\b/i;
+/** Pictures a script saves on the way (Gemini saved center_crop.jpg, blue_hist.png), not the thing asked for. */
+const SCRATCH = /(crop|debug|test|check|hist|mask|edge|thresh|binary|gray|grey|overlay|compare|comparison|sample|tmp|temp)/i;
+
+/** Whether a file the user asked for was saved: a DXF (or SVG, STL) when they named one, else a picture that isn't scratch. */
+function madeWhatTheyAsked(asked: string, names: string[]): boolean {
+  const named = asked.match(/\b(dxf|svg|stl)\b/i)?.[1]?.toLowerCase();
+  if (named) return names.some((n) => n.toLowerCase().endsWith(`.${named}`));
+  return names.some((n) => /\.(dxf|svg|stl|pdf)$/i.test(n) || (/\.(png|jpe?g)$/i.test(n) && !SCRATCH.test(n)));
+}
 
 /**
  * Instructions the user gave earlier in this chat that hold for every reply ("call me Captain from now on", "keep
@@ -467,10 +476,10 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   // The status line in place of "Thinking" ("Searching for FAR exam topics", "Checking the date math"): set when a
   // tool starts and when the thinking states a new step. See thinking-status.ts.
   const status = new StatusTracker();
-  let savedFiles = false; // any file a script saved this turn
+  const savedNames: string[] = []; // the files scripts saved this turn
   const emit: Emit = (ev) => {
     emitEvent(ev);
-    if (ev.t === "tool_end" && ev.run?.files?.length) savedFiles = true;
+    if (ev.t === "tool_end" && ev.run?.files?.length) savedNames.push(...ev.run.files.map((f) => f.name));
     if (ev.t === "tool_start") {
       const text = status.tool(ev.name, ev.label);
       if (text) emitEvent({ t: "status", text });
@@ -550,7 +559,8 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   for (let step = 0; ; step++) {
     const stepStart = Date.now();
     const outOfSteps = step >= maxToolSteps;
-    const drawNow = outOfSteps && !drewNow && !rescued && !savedFiles && tools.includes("run_python") && WANTS_FILE.test(lastUser?.content ?? "");
+    const asked = lastUser?.content ?? "";
+    const drawNow = outOfSteps && !drewNow && !rescued && tools.includes("run_python") && WANTS_FILE.test(asked) && !madeWhatTheyAsked(asked, savedNames);
     if (drawNow) {
       drewNow = true;
       messages.push({ role: "user", content: DRAW_NOW });
