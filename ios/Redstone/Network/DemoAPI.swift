@@ -248,16 +248,17 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
     /// A stand-in drawing: the plate and its 19 holes, drawn the way rsdraw draws them.
     private static func grate() -> Data {
         let size = CGSize(width: 900, height: 980)
+        let plate = CGRect(x: 120, y: 200, width: 660, height: 660)
+        let centers = grateCenters(in: plate)
+        let r: CGFloat = 0.375 * plate.width / 11.5
+        let blue = UIColor(red: 0.12, green: 0.37, blue: 0.75, alpha: 1)
+        let dimension: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: blue]
+        let title: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: UIColor.black]
         let image = UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            let plate = CGRect(x: 120, y: 200, width: 660, height: 660)
             UIColor(red: 0.87, green: 0.89, blue: 0.91, alpha: 1).setFill()
             UIBezierPath(roundedRect: plate, cornerRadius: 14).fill()
-            let scale = 660 / 11.5, cx = plate.midX, cy = plate.midY, r = 0.375 * scale
-            var centers = [CGPoint(x: cx, y: cy)]
-            for i in 0..<6 { let a = Double(i) * .pi / 3; centers.append(CGPoint(x: cx + 1.5 * scale * cos(a), y: cy - 1.5 * scale * sin(a))) }
-            for i in 0..<12 { let a = (15 + Double(i) * 30) * .pi / 180; centers.append(CGPoint(x: cx + 2.9 * scale * cos(a), y: cy - 2.9 * scale * sin(a))) }
             UIColor.black.setStroke()
             for c in centers {
                 let hole = UIBezierPath(ovalIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
@@ -266,11 +267,25 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                 hole.lineWidth = 2.5
                 hole.stroke()
             }
-            let blue = UIColor(red: 0.12, green: 0.37, blue: 0.75, alpha: 1)
-            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: blue]
-            ("11.500\"" as NSString).draw(at: CGPoint(x: plate.midX - 44, y: plate.maxY + 40), withAttributes: attrs)
-            ("drain-grate.dxf    units: inches" as NSString).draw(at: CGPoint(x: 250, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: UIColor.black])
+            ("11.500\"" as NSString).draw(at: CGPoint(x: plate.midX - 44, y: plate.maxY + 40), withAttributes: dimension)
+            ("drain-grate.dxf    units: inches" as NSString).draw(at: CGPoint(x: 250, y: 90), withAttributes: title)
         }
         return image.pngData() ?? Data()
+    }
+
+    /// The grate's hole centres in the picture: one in the middle, 6 on a 3.00" circle, 12 on 5.80" from 15 degrees.
+    private static func grateCenters(in plate: CGRect) -> [CGPoint] {
+        let scale: CGFloat = plate.width / 11.5
+        var out: [CGPoint] = [CGPoint(x: plate.midX, y: plate.midY)]
+        let rings: [(count: Int, radius: CGFloat, start: CGFloat)] = [(6, 1.5, 0), (12, 2.9, 15)]
+        for ring in rings {
+            for i in 0..<ring.count {
+                let degrees: CGFloat = ring.start + CGFloat(i) * 360 / CGFloat(ring.count)
+                let a: CGFloat = degrees * .pi / 180
+                let d: CGFloat = ring.radius * scale
+                out.append(CGPoint(x: plate.midX + d * cos(a), y: plate.midY - d * sin(a)))
+            }
+        }
+        return out
     }
 }
