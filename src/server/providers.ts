@@ -192,15 +192,23 @@ export async function* remoteChatStream(body: Record<string, unknown>, signal: A
   const started = Date.now();
   const sa = serviceAccount(r.provider);
   const key = sa ? await googleToken(r.provider, sa) : keyFor(r.provider);
-  const res = await fetch(`${baseUrlFor(r.provider).replace(/\/+$/, "")}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(r.provider.authHeader && !sa ? { [r.provider.authHeader]: key } : { Authorization: `Bearer ${key}` }) },
-    body: JSON.stringify(toChatRequest(body, r.model)),
-    signal,
-  });
-  if (!res.ok || !res.body) {
+  const request = JSON.stringify(toChatRequest(body, r.model));
+  let res: Response;
+  // A busy service (429, 5xx) or Google's passing "eligible paid billing account" refusal (it comes and goes for a
+  // while after a Cloud account is upgraded) gets three more tries a few seconds apart. A refused request costs nothing.
+  for (let attempt = 1; ; attempt++) {
+    res = await fetch(`${baseUrlFor(r.provider).replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(r.provider.authHeader && !sa ? { [r.provider.authHeader]: key } : { Authorization: `Bearer ${key}` }) },
+      body: request,
+      signal,
+    });
+    if (res.ok && res.body) break;
     const text = await res.text().catch(() => "");
-    throw new Error(`${r.provider.label}: ${providerError(text, res.status)}`);
+    const passing = res.status === 429 || res.status >= 500 || (res.status === 403 && /eligible paid billing account/i.test(text));
+    if (!passing || attempt >= 4 || signal.aborted) throw new Error(`${r.provider.label}: ${providerError(text, res.status)}`);
+    console.log(`[models] ${r.model.name}: ${res.status} on try ${attempt}, trying again`);
+    await new Promise((done) => setTimeout(done, 1000 * 2 ** (attempt - 1)));
   }
   const t = new StreamTranslator(started);
   const reader = res.body.getReader();
