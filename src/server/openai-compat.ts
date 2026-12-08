@@ -24,6 +24,8 @@ export interface RemoteModel {
 
 interface InCall {
   function: { name: string; arguments: Record<string, unknown> | string };
+  /** Provider data that has to go back with the call, such as Gemini's thought signature. */
+  extra_content?: unknown;
 }
 
 interface InMessage {
@@ -92,7 +94,7 @@ export function toOpenAIMessages(messages: InMessage[]): Record<string, unknown>
           const id = `call_${++seq}`;
           pending.push({ id, name: c.function.name });
           const args = typeof c.function.arguments === "string" ? c.function.arguments : JSON.stringify(c.function.arguments ?? {});
-          return { id, type: "function", function: { name: c.function.name, arguments: args } };
+          return { id, type: "function", function: { name: c.function.name, arguments: args }, ...(c.extra_content ? { extra_content: c.extra_content } : {}) };
         });
       }
       out.push(msg);
@@ -173,7 +175,7 @@ export function providerError(text: string, status: number): string {
  * the tool calls (their arguments arrive in pieces), the stop reason and the token counts.
  */
 export class StreamTranslator {
-  private calls = new Map<number, { name: string; args: string }>();
+  private calls = new Map<number, { name: string; args: string; extra?: unknown }>();
   private usage: { prompt_tokens?: number; completion_tokens?: number } = {};
   private finish: string | undefined;
   private firstAt: number | undefined;
@@ -192,7 +194,7 @@ export class StreamTranslator {
           content?: string | null;
           reasoning_content?: string | null;
           reasoning?: string | null;
-          tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+          tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[];
         };
         finish_reason?: string | null;
       }[];
@@ -214,6 +216,8 @@ export class StreamTranslator {
         const call = this.calls.get(i) ?? { name: "", args: "" };
         if (t.function?.name) call.name += t.function.name;
         if (t.function?.arguments) call.args += t.function.arguments;
+        // Gemini 3 sends a thought signature with a call and refuses the next request without it.
+        if (t.extra_content) call.extra = t.extra_content;
         this.calls.set(i, call);
       }
       if (choice.finish_reason) this.finish = choice.finish_reason;
@@ -232,7 +236,7 @@ export class StreamTranslator {
         } catch {
           /* agent.ts parses or reports arguments that aren't JSON */
         }
-        return { function: { name: c.name, arguments: args } };
+        return { function: { name: c.name, arguments: args }, ...(c.extra ? { extra_content: c.extra } : {}) };
       });
     return {
       message: { role: "assistant", content: "", ...(tool_calls.length ? { tool_calls } : {}) },

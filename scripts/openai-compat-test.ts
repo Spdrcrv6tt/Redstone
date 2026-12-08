@@ -122,3 +122,13 @@ test("errors in the stream and in the response body read as plain messages", () 
   assert.equal(providerError('{"error":{"message":"bad key"}}', 401), "bad key");
   assert.equal(providerError("", 502), "The model service answered 502.");
 });
+
+test("a Gemini thought signature on a call goes back with it", () => {
+  const sig = { google: { thought_signature: "c2lnbmF0dXJl" } };
+  const t = new StreamTranslator(0);
+  t.push({ choices: [{ delta: { tool_calls: [{ index: 0, id: "g1", type: "function", function: { name: "web_search", arguments: '{"query":"x"}' }, extra_content: sig }] } }] });
+  const end = t.end(10);
+  assert.deepEqual(end.message?.tool_calls, [{ function: { name: "web_search", arguments: { query: "x" } }, extra_content: sig }]);
+  const out = toOpenAIMessages([{ role: "assistant", content: "", tool_calls: end.message!.tool_calls }, { role: "tool", tool_name: "web_search", content: "r" }]);
+  assert.deepEqual(out[0].tool_calls, [{ id: "call_1", type: "function", function: { name: "web_search", arguments: '{"query":"x"}' }, extra_content: sig }]);
+});
