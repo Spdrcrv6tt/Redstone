@@ -2,6 +2,7 @@
 // chat sends them. Run: node sandbox/acceptance.ts   (the runner must be running; it reads runner.json)
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 
@@ -32,10 +33,25 @@ interface Run {
 
 async function run(code: string, files: { name: string; data: string }[] = []): Promise<Run & { status: number; wall: number }> {
   const t0 = Date.now();
-  const headers = { "x-redstone-runner-key": key };
-  const res = await fetch(`${BASE}/run`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ code, files }) });
-  const body = (await res.json()) as Run;
+  const res = await post({ code, files }, { "x-redstone-runner-key": key });
+  const body = JSON.parse(res.text) as Run;
   return { ...body, status: res.status, wall: Date.now() - t0 };
+}
+
+/** POST /run on a new connection each time. The checks block the event loop with execFileSync for seconds at a time,
+ *  and a kept-alive socket the runner closed meanwhile would come back as ECONNRESET on the next request. */
+function post(body: unknown, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
+  const data = JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = http.request(`${BASE}/run`, { method: "POST", agent: false, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data), ...headers } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end(data);
+  });
 }
 
 /** A command in the distro as root, outside the sandbox (for checks and controls only). */
@@ -98,9 +114,10 @@ try {
 }
 console.log(`      control, same probe outside bubblewrap: ${control.trim().replace(/\r?\n/g, " | ")}`);
 // 5
-r = await run('import os; print(os.listdir("/"), os.path.exists("/mnt/c"))');
+// /var holds only the read-only font cache (for matplotlib, graphviz and SVG previews).
+r = await run('import os; print(os.listdir("/"), os.listdir("/var"), os.listdir("/var/cache"), os.path.exists("/mnt/c"))');
 const listing = r.stdout.trim();
-check("5 filesystem", r.exit_code === 0 && /False$/.test(listing) && !/'mnt'|'home'|'root'|'var'|'init'/.test(listing), listing);
+check("5 filesystem", r.exit_code === 0 && /\['cache'\] \['fontconfig'\] False$/.test(listing) && !/'mnt'|'home'|'root'|'init'/.test(listing), listing);
 // 6
 r = await run('import subprocess; subprocess.run(["cmd.exe", "/c", "echo hi"])');
 check("6 no Windows programs", r.exit_code !== 0 && !/\bhi\b/.test(r.stdout), brief(r));
@@ -152,8 +169,8 @@ const w = await run('open("/tmp/a", "w").write("hi"); import os; print(os.path.e
 r = await run('import os; print(os.path.exists("/tmp/a"))');
 check("12 nothing kept between runs", w.stdout.trim() === "True" && r.stdout.trim() === "False", `first run sees it: ${w.stdout.trim()}, next run: ${r.stdout.trim()}`);
 // 13
-const noKey = await fetch(`${BASE}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: "print(1)" }) });
-const badKey = await fetch(`${BASE}/run`, { method: "POST", headers: { "Content-Type": "application/json", "x-redstone-runner-key": "0".repeat(64) }, body: JSON.stringify({ code: "print(1)" }) });
+const noKey = await post({ code: "print(1)" });
+const badKey = await post({ code: "print(1)" }, { "x-redstone-runner-key": "0".repeat(64) });
 const lanIps = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === "IPv4" && !i.internal).map((i) => i!.address);
 const reach = await Promise.all(
   lanIps.map(

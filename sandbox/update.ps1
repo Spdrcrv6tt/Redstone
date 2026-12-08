@@ -17,16 +17,15 @@ $tar = Join-Path ([IO.Path]::GetTempPath()) "redstone-sandbox-update-$PID.tar"
 if ($LASTEXITCODE -ne 0) { throw "Packing the files failed ($LASTEXITCODE)." }
 
 try {
-    # Bytes, not PowerShell strings, go to wsl.exe's stdin; its output goes straight to this console.
+    # cmd.exe hands the file to wsl.exe's stdin as it is. (A .NET stdin writer can put a UTF-8 BOM in front of the
+    # bytes, and PowerShell pipes text, so neither works for a tar.) wsl.exe's output goes straight to this console.
+    # The command line goes to cmd.exe verbatim (ProcessStartInfo.Arguments); /s drops only the outer quotes.
+    $sh = 'd=$(mktemp -d) && tar -xf - -C $d && sh $d/provision.sh; rc=$?; rm -rf $d; exit $rc'
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'wsl.exe'
-    $psi.Arguments = "-d $Name -u root --exec /bin/sh -c ""d=`$(mktemp -d) && tar -xf - -C `$d && sh `$d/provision.sh; rc=`$?; rm -rf `$d; exit `$rc"""
+    $psi.FileName = "$env:SystemRoot\System32\cmd.exe"
+    $psi.Arguments = "/d /s /c ""wsl.exe -d $Name -u root --exec /bin/sh -c ""$sh"" < ""$tar"""""
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $true
     $p = [System.Diagnostics.Process]::Start($psi)
-    $bytes = [IO.File]::ReadAllBytes($tar)
-    $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
-    $p.StandardInput.Close()
     $p.WaitForExit()
     if ($p.ExitCode -ne 0) { throw "Provisioning failed ($($p.ExitCode))." }
 } finally {
