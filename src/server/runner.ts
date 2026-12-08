@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { Message, PythonRun, RunFile } from "@/lib/types";
+import { readyStoredImage } from "./images";
 import * as store from "./store";
 import { DATA_DIR } from "./store";
 
@@ -87,8 +88,11 @@ async function filesFor(code: string, files: SandboxFile[]): Promise<{ name: str
   let total = 0;
   for (const f of [...wanted].reverse()) {
     if (total + f.size > MAX_IN_TOTAL) continue;
-    const data = await store.readAttachment(f.id);
-    if (!data) continue;
+    const stored = await store.readAttachment(f.id);
+    if (!stored) continue;
+    // A picture stored before uploads were converted (an iPhone HEIC) goes in as a JPEG under its own name; Pillow
+    // reads the bytes, not the extension. Other files pass through.
+    const data = await readyStoredImage(f.id, stored, f.name, "");
     total += data.length;
     out.push({ name: f.name, data: data.toString("base64") });
   }

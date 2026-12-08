@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { memoryResult, runChat } from "./agent";
 import { generateImage } from "./comfy";
+import { readyStoredImage } from "./images";
 import { chatFiles, formatRun } from "./runner";
 import * as store from "./store";
 import { withSummary } from "./summary";
@@ -106,7 +107,7 @@ export async function toRequestMessages(messages: Message[], vision: boolean, me
         const data = await store.readAttachment(a.id);
         if (!data) continue;
         if (a.kind === "image") {
-          if (vision) images.push(data.toString("base64"));
+          if (vision) images.push((await readyStoredImage(a.id, data, a.name, a.mimeType)).toString("base64"));
         } else parts.push(textAttachmentBlock(a, data.toString("utf8")));
       }
       const inFolder = (m.attachments ?? []).map((a) => sandbox?.get(a.id)).filter(Boolean);

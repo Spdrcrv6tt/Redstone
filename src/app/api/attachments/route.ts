@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "crypto";
 import { requireAuth } from "@/server/auth/guard";
+import { readyImage } from "@/server/images";
 import { saveAttachment } from "@/server/store";
 import type { Attachment } from "@/lib/types";
 
@@ -22,14 +23,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Expected { name, kind, data }." }, { status: 400 });
   }
   const kind = b.kind;
-  const bytes = kind === "image" ? Buffer.from(b.data, "base64") : Buffer.from(b.data, "utf8");
-  if (bytes.length > (kind === "image" ? MAX_IMAGE : MAX_TEXT)) {
+  const received = kind === "image" ? Buffer.from(b.data, "base64") : Buffer.from(b.data, "utf8");
+  if (received.length > (kind === "image" ? MAX_IMAGE : MAX_TEXT)) {
     return NextResponse.json({ error: `${b.name} is too large.` }, { status: 413 });
   }
+  const stated = typeof b.mimeType === "string" && b.mimeType ? b.mimeType.slice(0, 120) : kind === "image" ? "image/jpeg" : "text/plain";
+  // Pictures become a PNG or JPEG here (an iPhone's HEIC, WebP, AVIF...), so every model and the sandbox can read them.
+  const ready = kind === "image" ? await readyImage(received, b.name.slice(0, 255), stated) : null;
+  const bytes = ready ? ready.data : received;
   const meta: Attachment = {
     id: randomUUID(),
-    name: b.name.slice(0, 255),
-    mimeType: typeof b.mimeType === "string" && b.mimeType ? b.mimeType.slice(0, 120) : kind === "image" ? "image/jpeg" : "text/plain",
+    name: ready ? ready.name : b.name.slice(0, 255),
+    mimeType: ready ? ready.mimeType : stated,
     size: bytes.length,
     kind,
     ...(typeof b.path === "string" && b.path ? { path: b.path.slice(0, 500) } : {}),
