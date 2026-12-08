@@ -1,7 +1,7 @@
 import "server-only";
 import { spokenBaseVoice, spokenVoice, voice } from "./voice";
 import { config } from "./config";
-import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
+import { chatStream, getModel, missingModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
 import { addSaved, formatRun, runPython } from "./runner";
 import * as store from "./store";
 import { StatusTracker } from "./thinking-status";
@@ -459,7 +459,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     }
   };
   const model = await getModel(req.model);
-  if (!model) throw new Error(`The model "${req.model}" isn't installed in Ollama.`);
+  if (!model) throw new Error(missingModel(req.model));
 
   const tools = toolsFor(req, model);
 

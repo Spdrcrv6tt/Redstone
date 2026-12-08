@@ -208,3 +208,16 @@ final class LiveProtocolTests: XCTestCase {
         XCTAssertGreaterThan(peak, 8000, "the tone survives the conversion")
     }
 }
+
+final class ModelInfoTests: XCTestCase {
+    func testOnlineModelShowsItsServiceAndName() throws {
+        let json = #"{"name":"glm-5.4:bedrock","sizeBytes":0,"parameterSize":"","quantization":"","family":"glm","capabilities":["completion","tools","thinking","vision"],"contextLength":131072,"thinkLevels":["low","high","max"],"thinkDefault":"high","provider":"Amazon Bedrock"}"#
+        let m = try JSONDecoder().decode(ModelInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(m.provider, "Amazon Bedrock")
+        XCTAssertEqual(m.details, "Amazon Bedrock, 128K context, tools, images, reasoning")
+        XCTAssertEqual(ModelNames.short(m), "GLM 5.4")
+        let local = try JSONDecoder().decode(ModelInfo.self, from: Data(#"{"name":"qwen4:35b","parameterSize":"35B","quantization":"Q4_K_M","family":"qwen4","capabilities":["completion"],"contextLength":65536,"thinkLevels":[]}"#.utf8))
+        XCTAssertNil(local.provider)
+        XCTAssertEqual(local.details, "35B, Q4_K_M, 64K context")
+    }
+}

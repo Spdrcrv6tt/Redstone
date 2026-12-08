@@ -28,7 +28,7 @@ export function modelDetails(m: ModelInfo): string {
     m.capabilities.includes("vision") && "images",
     m.capabilities.includes("thinking") && "reasoning",
   ].filter(Boolean);
-  return [m.parameterSize, m.quantization, m.contextLength ? `${ctxLabel(m.contextLength)} context` : "", caps.length ? caps.join(", ") : ""]
+  return [m.provider, m.parameterSize, m.quantization, m.contextLength ? `${ctxLabel(m.contextLength)} context` : "", caps.length ? caps.join(", ") : ""]
     .filter(Boolean)
     .join(", ");
 }
@@ -42,7 +42,8 @@ export function shortModelName(name: string): string {
     .replace(/^llama/i, "Llama")
     .replace(/^deepseek/i, "DeepSeek")
     .replace(/^mistral/i, "Mistral")
-    .replace(/^phi/i, "Phi");
+    .replace(/^phi/i, "Phi")
+    .replace(/^glm-?/i, "GLM ");
   const size = tag.match(/^(\d+(?:\.\d+)?)b\b/i);
   return size ? `${pretty} ${size[1]}B` : pretty;
 }

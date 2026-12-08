@@ -1,6 +1,7 @@
 import "server-only";
 import { config, ollamaHeaders } from "./config";
-import { chatStream, getModel } from "./ollama";
+import { chatStream, getModel, missingModel } from "./ollama";
+import { findRemote, localHelper } from "./providers";
 import { preparePrompt, toolDefs, toolsFor } from "./agent";
 import { liveText } from "./voice";
 import * as store from "./store";
@@ -10,7 +11,9 @@ import type { TurnSettings } from "@/lib/types";
 
 /**
  * Live voice helpers. Both run on the chat model with the conversation's own prompt in front, so Ollama
- * reuses the cached prefix: a check costs only the new words, and the reply that follows starts warm.
+ * reuses the cached prefix: a check costs only the new words, and the reply that follows starts warm. While the chat
+ * runs on an online model (providers.ts), the checks run on the local helper model instead: they come at every pause
+ * and need the first token's probabilities, so they stay on this PC.
  */
 
 const TURN_FALLBACK =
@@ -40,8 +43,10 @@ interface LogProb {
  * that follows it.
  */
 async function withPrefix(conversationId: string | null, settings: TurnSettings, heard: string, instruction: string, spoken = true) {
+  const helper = findRemote(settings.model) ? localHelper() : undefined;
+  if (helper) settings = { ...settings, model: helper };
   const model = await getModel(settings.model);
-  if (!model) throw new Error(`The model "${settings.model}" isn't installed in Ollama.`);
+  if (!model) throw new Error(missingModel(settings.model));
   const history = conversationId ? store.getMessages(conversationId) : [];
   const memoryOn = settings.memory !== false;
   // A long chat's summary too, as the reply sends it, so the check and the reply share Ollama's cached prefix.

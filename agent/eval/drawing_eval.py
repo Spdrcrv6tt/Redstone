@@ -310,7 +310,7 @@ def grade_row(row):
 def cmd_run(args):
     password = Path(args.password_file).read_text().strip()
     token = login(args.base, args.user, password)
-    settings = {"model": MODEL, "think": args.think if args.think not in ("true", "false") else args.think == "true",
+    settings = {"model": args.model, "think": args.think if args.think not in ("true", "false") else args.think == "true",
                 "searchMode": "off", "imageTool": False, "pythonTool": True, "memory": False, "displayName": "Sam"}
     only = set(args.only.split(",")) if args.only else None
     with open(args.out, "a", encoding="utf-8") as out:
@@ -373,6 +373,7 @@ def main():
     r.add_argument("--password-file", required=True)
     r.add_argument("--runs", type=int, default=1)
     r.add_argument("--think", default="high")
+    r.add_argument("--model", default=MODEL, help="e.g. glm-5.4:bedrock for the online GLM")
     r.add_argument("--timeout", type=int, default=900)
     r.add_argument("--only", default="")
     r.add_argument("--out", required=True)

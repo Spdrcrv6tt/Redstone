@@ -474,6 +474,7 @@ enum ModelNames {
         let base = name.split(separator: ":").first.map(String.init) ?? name
         return base.replacingOccurrences(of: "qwen", with: "Qwen").replacingOccurrences(of: "gemma", with: "Gemma")
             .replacingOccurrences(of: "llama", with: "Llama").replacingOccurrences(of: "deepseek", with: "DeepSeek")
+            .replacingOccurrences(of: "glm-", with: "GLM ").replacingOccurrences(of: "glm", with: "GLM")
     }
 }
 

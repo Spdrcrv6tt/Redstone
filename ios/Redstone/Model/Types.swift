@@ -53,6 +53,8 @@ struct ModelInfo: Codable, Hashable, Identifiable, Sendable {
     var contextLength: Int
     var thinkLevels: [ThinkLevel]
     var thinkDefault: ThinkLevel?
+    /// The online service an online model runs on ("Amazon Bedrock"); nil for Ollama's models.
+    var provider: String? = nil
 
     var id: String { name }
     var canSee: Bool { capabilities.contains("vision") }
@@ -64,7 +66,7 @@ struct ModelInfo: Codable, Hashable, Identifiable, Sendable {
         if canUseTools { caps.append("tools") }
         if canSee { caps.append("images") }
         if canThink { caps.append("reasoning") }
-        var parts = [parameterSize, quantization]
+        var parts = [provider ?? "", parameterSize, quantization]
         if contextLength > 0 { parts.append("\(contextLength / 1024)K context") }
         if !caps.isEmpty { parts.append(caps.joined(separator: ", ")) }
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")

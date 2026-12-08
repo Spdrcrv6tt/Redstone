@@ -99,6 +99,7 @@ def main():
     ap.add_argument("--user", default="eval")
     ap.add_argument("--password-file", required=True)
     ap.add_argument("--think", default="high", help="the same level for both conditions")
+    ap.add_argument("--model", default=MODEL, help="e.g. glm-5.4:bedrock for the online GLM")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--conditions", default="baseline,tools")
     ap.add_argument("--only", default="", help="comma-separated item ids")
@@ -136,7 +137,7 @@ def main():
                 if (p["id"], cond, run) in done:
                     continue
                 settings = {
-                    "model": MODEL,
+                    "model": args.model,
                     "think": think,
                     "searchMode": "auto",
                     # Off in both: an image job would unload the chat model in the middle of the eval.

@@ -1,6 +1,7 @@
 import "server-only";
 import { config, ollamaHeaders } from "./config";
 import type { ModelInfo, ThinkLevel } from "@/lib/types";
+import { findRemote, remoteChatStream, remoteInfo, remoteInfos, remoteProblem } from "./providers";
 
 interface TagModel {
   name: string;
@@ -44,7 +45,19 @@ async function show(name: string, digest: string): Promise<ShowResponse> {
   }
 }
 
+/** Ollama's models and the online ones that have a key (providers.ts). With Ollama down, the online ones still list. */
 export async function listModels(): Promise<ModelInfo[]> {
+  const remote = remoteInfos();
+  let local: ModelInfo[] = [];
+  try {
+    local = await listLocalModels();
+  } catch (e) {
+    if (!remote.length) throw e;
+  }
+  return [...local, ...remote].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function listLocalModels(): Promise<ModelInfo[]> {
   const res = await fetch(`${config.ollamaUrl}/api/tags`, {
     headers: ollamaHeaders(),
     cache: "no-store",
@@ -77,7 +90,12 @@ export async function listModels(): Promise<ModelInfo[]> {
 }
 
 export async function getModel(name: string): Promise<ModelInfo | undefined> {
-  return (await listModels()).find((m) => m.name === name);
+  return remoteInfo(name) ?? (await listModels()).find((m) => m.name === name);
+}
+
+/** The error for a chat whose model can't be found: an online model without its key, or a model Ollama doesn't have. */
+export function missingModel(name: string): string {
+  return remoteProblem(name) ?? `The model "${name}" isn't installed in Ollama.`;
 }
 
 export interface OllamaToolCall {
@@ -106,8 +124,15 @@ export interface OllamaChunk {
   error?: string;
 }
 
-/** Stream /api/chat. Aborting `signal` closes the socket, which makes Ollama stop generating. */
+/**
+ * Stream /api/chat. Aborting `signal` closes the socket, which makes Ollama stop generating. A chat for an online model
+ * goes to its provider instead and comes back in the same shape.
+ */
 export async function* chatStream(body: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<OllamaChunk> {
+  if (findRemote(String(body.model))) {
+    yield* remoteChatStream(body, signal);
+    return;
+  }
   const res = await fetch(`${config.ollamaUrl}/api/chat`, {
     method: "POST",
     headers: ollamaHeaders(),

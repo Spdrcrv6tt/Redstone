@@ -21,6 +21,8 @@ export interface ModelInfo {
   contextLength: number;
   thinkLevels: ThinkLevel[];
   thinkDefault: ThinkLevel | null;
+  /** The online service an online model runs on ("Amazon Bedrock"); absent for Ollama's models. */
+  provider?: string;
 }
 
 /** File attached to a user message. Binary data lives in IndexedDB, keyed by id. */

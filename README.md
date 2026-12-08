@@ -4,7 +4,8 @@ Private chat with the models on John's PC (Ollama), on the web at redstone.deoxy
 
 ## What it does
 
-- Streams replies from any installed Ollama model, with the model's reasoning shown as it thinks.
+- Streams replies from any installed Ollama model, or an online model such as GLM 5.4 on Amazon Bedrock, with the
+  model's reasoning shown as it thinks.
 - Web search, page reading and photo search as tools the model calls itself (Brave Search), with numbered citations.
 - Image generation through the local ComfyUI (Z-Image base for photographs, turbo for speed), started on demand.
 - Coding: syntax-highlighted code blocks with file paths, a code panel (search, folding, versions of a file and the
@@ -33,6 +34,19 @@ Environment (`.env.production`, never committed): `REDSTONE_AUTH_SECRET` (32+ ch
 optional `OLLAMA_API_KEY`, `REDSTONE_OLLAMA_URL` (default http://127.0.0.1:11434; a machine-wide `OLLAMA_HOST=0.0.0.0` is
 ignored), `REDSTONE_DATA_DIR` (default `D:\OLLAMA_HOST\redstone-data`), `COMFYUI_URL`, `COMFYUI_TASK`
 (scheduled task that starts ComfyUI, default "Redstone ComfyUI"), `COMFYUI_OUTPUT_DIR`.
+
+## Online models
+
+Besides the Ollama models, the model list can offer models from online services that speak the OpenAI Chat
+Completions API: GLM 5.4 on Amazon Bedrock (`glm-5.4:bedrock`), and OpenRouter or others the same way.
+`config/models.json` lists each provider (address, models, think levels and how they map to the service's
+`reasoning_effort`) and is read live. Keys never go in it: `deploy\set-provider-key.ps1` asks for one with hidden
+typing and saves it to `keys\<provider>.key` in the data folder, readable only by John, SYSTEM and Administrators
+(or set the environment variable the provider names in `keyEnv`). A provider without a key is left out of the list.
+`src/server/providers.ts` sends those chats on; `src/server/openai-compat.ts` translates requests and streams (checks:
+`node --test scripts/openai-compat-test.ts`). Live voice's quick turn checks stay on the local helper model
+(`localHelper`); the reply itself comes from the online model. The service log has a line per request with its token
+counts.
 
 ## API for native clients
 
