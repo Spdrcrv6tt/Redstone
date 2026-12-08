@@ -168,6 +168,11 @@ export function formatRun(r: PythonRun): string {
   if (r.stderr) parts.push(`stderr:\n${r.stderr.replace(/\n$/, "")}`);
   if (r.timed_out) parts.push("[timed out after 10 s]");
   if (r.truncated) parts.push("[output truncated to 8 KB]");
+  // Seen with Gemini: half its runs spent on these two, as if the sandbox were a notebook.
+  if (/\bNameError: name '/.test(r.stderr ?? ""))
+    parts.push("[Each run starts fresh: nothing from an earlier run (variables, imports, loaded images) carries over. Do the whole job in one script.]");
+  if (/\bModuleNotFoundError: No module named '/.test(r.stderr ?? ""))
+    parts.push("[Not installed here, and nothing can be installed. Available: the standard library, numpy, scipy, sympy, matplotlib, shapely, ezdxf, graphviz, Pillow and rsdraw.]");
   const shown = (r.files ?? []).filter((f) => f.kind === "image");
   const offered = (r.files ?? []).filter((f) => f.kind !== "image");
   if (shown.length)

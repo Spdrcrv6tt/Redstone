@@ -40,6 +40,34 @@
           "thinkingStyle": "google"
         },
         {
+          "name": "gemini-3.1-pro:vertex",
+          "id": "google/gemini-3.1-pro-preview",
+          "family": "gemini",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "high"
+          ],
+          "thinkDefault": "high",
+          "effort": {
+            "low": "low",
+            "medium": "high",
+            "high": "high",
+            "xhigh": "high",
+            "max": "high",
+            "on": "high",
+            "off": "low"
+          },
+          "thinkingStyle": "google"
+        },
+        {
           "name": "gemini-3.5-flash-lite:vertex",
           "id": "google/gemini-3.5-flash-lite",
           "family": "gemini",

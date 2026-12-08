@@ -169,6 +169,7 @@ const DRAWING_RULES = `Drawings, diagrams, charts and CAD files: make them with 
     d.check()                             # prints the size, thinnest material between holes and to the edge, and any PROBLEM
     d.save()                              # bracket.png and bracket.dxf
 - To check or show a DXF the user attached: import rsdraw; rsdraw.show_dxf("their-file.dxf") prints what's in it (units, size, holes and hole circles, problems) and saves a dimensioned PNG of it.
+- To make a part from a picture the user attached (a drawing, sketch or photo): read it by looking. Take the sizes, counts and layout printed or shown on it, and draw it with rsdraw in your first run. Don't measure the picture's pixels in Python. Where it doesn't show a size, choose a sensible one and say which you chose so they can correct it.
 - Charts and plots: matplotlib, saved with plt.savefig("name.png", dpi=150, bbox_inches="tight"). Flowcharts and other box-and-arrow diagrams: graphviz (g = graphviz.Digraph(format="png"), then g.render("name", cleanup=True)). Anything else: matplotlib, or SVG written to name.svg (a PNG preview is made for it).
 - Print checks in the same script (sizes, spacing, overlaps, that every label fits) and read them before you answer. If one fails, fix the script and run it again under the same file name. Then say in a sentence or two what it shows and give the numbers that matter.`;
 
