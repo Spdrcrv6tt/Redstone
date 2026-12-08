@@ -123,6 +123,16 @@ test("errors in the stream and in the response body read as plain messages", () 
   assert.equal(providerError("", 502), "The model service answered 502.");
 });
 
+test("Gemini's think level goes in thinking_config, and its marked reasoning reads as thinking", () => {
+  const gemini: RemoteModel = { name: "gemini-3.8-flash:vertex", id: "google/gemini-3.8-flash", capabilities: ["thinking"], thinkDefault: "medium", thinkingStyle: "google" };
+  const req = toChatRequest({ messages: [] }, gemini);
+  assert.equal(req.reasoning_effort, undefined);
+  assert.deepEqual(req.extra_body, { google: { thinking_config: { include_thoughts: true, thinking_level: "medium" } } });
+  const t = new StreamTranslator(0);
+  assert.deepEqual(t.push({ choices: [{ delta: { content: "**Adding** 2 h then 35 min.", extra_content: { google: { thought: true } } } }] }), [{ message: { role: "assistant", thinking: "**Adding** 2 h then 35 min." }, done: false }]);
+  assert.deepEqual(t.push({ choices: [{ delta: { content: "6:15 pm.", extra_content: { google: { thought_signature: "c2ln" } } } }] }), [{ message: { role: "assistant", content: "6:15 pm." }, done: false }]);
+});
+
 test("a Gemini thought signature on a call goes back with it", () => {
   const sig = { google: { thought_signature: "c2lnbmF0dXJl" } };
   const t = new StreamTranslator(0);

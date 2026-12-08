@@ -1,16 +1,14 @@
 {
-  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Gemini runs on Google Cloud's Vertex AI, paid from the project's Cloud billing (its credit first); the key goes in an x-goog-api-key header and the project ID ({project}) comes from projectEnv or projectFile, like the key. OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
+  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Gemini runs on Google Cloud's Vertex AI, paid from the project's Cloud billing (its credit first); it signs in with a service-account key (auth google-service-account; the key file holds the JSON key and names the project that fills {project}). School and company Google accounts may forbid API keys for Vertex AI; a service account works. OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
   "localHelper": "qwen4:35b-a3b-64k",
   "providers": [
     {
       "id": "vertex",
       "label": "Google Cloud",
       "baseUrl": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi",
-      "keyEnv": "REDSTONE_GEMINI_API_KEY",
-      "keyFile": "keys/gemini.key",
-      "authHeader": "x-goog-api-key",
-      "projectEnv": "REDSTONE_VERTEX_PROJECT",
-      "projectFile": "keys/vertex.project",
+      "auth": "google-service-account",
+      "keyEnv": "REDSTONE_VERTEX_SA_JSON",
+      "keyFile": "keys/vertex-sa.json",
       "models": [
         {
           "name": "gemini-3.8-flash:vertex",
@@ -38,7 +36,8 @@
             "max": "high",
             "on": "medium",
             "off": "low"
-          }
+          },
+          "thinkingStyle": "google"
         },
         {
           "name": "gemini-3.5-flash-lite:vertex",
@@ -66,7 +65,8 @@
             "max": "high",
             "on": "medium",
             "off": "low"
-          }
+          },
+          "thinkingStyle": "google"
         }
       ]
     },

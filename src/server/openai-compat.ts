@@ -20,6 +20,11 @@ export interface RemoteModel {
   effort?: Record<string, string>;
   /** Merged into every request, for provider-specific settings (OpenRouter's provider routing, for one). */
   extraBody?: Record<string, unknown>;
+  /**
+   * "google": the think level goes in Gemini's thinking_config (with its reasoning shown) instead of reasoning_effort;
+   * Vertex AI refuses a request that has both.
+   */
+  thinkingStyle?: "google";
 }
 
 interface InCall {
@@ -134,7 +139,8 @@ export function toChatRequest(body: Record<string, unknown>, model: RemoteModel)
   if (Array.isArray(options.stop) && options.stop.length) req.stop = options.stop;
   if (Array.isArray(body.tools) && body.tools.length) req.tools = body.tools;
   const effort = effortFor(model, body.think);
-  if (effort) req.reasoning_effort = effort;
+  if (effort && model.thinkingStyle === "google") req.extra_body = { google: { thinking_config: { include_thoughts: true, thinking_level: effort } } };
+  else if (effort) req.reasoning_effort = effort;
   return { ...req, ...(model.extraBody ?? {}) };
 }
 
@@ -192,6 +198,8 @@ export class StreamTranslator {
       choices?: {
         delta?: {
           content?: string | null;
+          /** Gemini marks its reasoning as content with extra_content.google.thought. */
+          extra_content?: { google?: { thought?: boolean } } | null;
           reasoning_content?: string | null;
           reasoning?: string | null;
           tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string }; extra_content?: unknown }[];
@@ -204,8 +212,9 @@ export class StreamTranslator {
     const out: CompatChunk[] = [];
     for (const choice of e.choices ?? []) {
       const d = choice.delta ?? {};
-      const thinking = d.reasoning_content ?? d.reasoning ?? "";
-      const content = d.content ?? "";
+      const geminiThought = d.extra_content?.google?.thought === true;
+      const thinking = (geminiThought ? d.content : (d.reasoning_content ?? d.reasoning)) ?? "";
+      const content = geminiThought ? "" : (d.content ?? "");
       if (thinking || content) {
         this.firstAt ??= now;
         out.push({ message: { role: "assistant", ...(content ? { content } : {}), ...(thinking ? { thinking } : {}) }, done: false });

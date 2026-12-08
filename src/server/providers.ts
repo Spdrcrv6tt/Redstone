@@ -1,4 +1,5 @@
 import "server-only";
+import { createSign } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ModelInfo } from "@/lib/types";
@@ -9,8 +10,9 @@ import { providerError, sseData, StreamTranslator, toChatRequest, type CompatChu
  * them; ollama.ts merges them into the model list and sends their chats here. Each provider speaks the OpenAI Chat
  * Completions API, so one client serves them all. A provider's key comes from its environment variable or from its
  * key file in the data folder (deploy/set-provider-key.ps1); without one its models aren't offered. A baseUrl may
- * hold {project} (Google Cloud's Vertex AI), filled from projectEnv or projectFile the same way, so the project ID
- * stays out of the public config.
+ * hold {project} (Google Cloud's Vertex AI), filled from projectEnv or projectFile the same way, or from the
+ * service-account key, so the project ID stays out of the public config. With auth "google-service-account" the key
+ * is a Google service-account key (JSON) that signs in for short-lived access tokens.
  */
 
 interface Provider {
@@ -21,6 +23,7 @@ interface Provider {
   keyFile?: string;
   /** The header that carries the key, as is (e.g. "x-goog-api-key"); without it, "Authorization: Bearer <key>". */
   authHeader?: string;
+  auth?: "google-service-account";
   projectEnv?: string;
   projectFile?: string;
   models: RemoteModel[];
@@ -83,15 +86,54 @@ function keyFor(p: Provider): string {
   return secretValue(p.keyEnv, p.keyFile);
 }
 
+interface ServiceAccount {
+  client_email: string;
+  private_key: string;
+  project_id?: string;
+}
+
+/** The provider's service-account key, when it signs in with one and the key reads as one. */
+function serviceAccount(p: Provider): ServiceAccount | undefined {
+  if (p.auth !== "google-service-account") return undefined;
+  try {
+    const sa = JSON.parse(keyFor(p)) as Partial<ServiceAccount>;
+    return sa.client_email && sa.private_key ? (sa as ServiceAccount) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const tokens = new Map<string, { token: string; until: number }>();
+
+/** A Google access token for the service account (good for an hour; renewed five minutes before it runs out). */
+async function googleToken(p: Provider, sa: ServiceAccount): Promise<string> {
+  const hit = tokens.get(sa.client_email);
+  if (hit && hit.until > Date.now() + 5 * 60_000) return hit.token;
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { iss: sa.client_email, scope: "https://www.googleapis.com/auth/cloud-platform", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 };
+  const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64(claims)}`;
+  const assertion = `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(sa.private_key, "base64url")}`;
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error_description?: string; error?: string };
+  if (!res.ok || !body.access_token) throw new Error(`${p.label}: sign-in failed (${body.error_description ?? body.error ?? res.status}).`);
+  tokens.set(sa.client_email, { token: body.access_token, until: Date.now() + (body.expires_in ?? 3600) * 1000 });
+  return body.access_token;
+}
+
 /** The provider's base URL with {project} filled in, or "" while the project isn't set. */
 function baseUrlFor(p: Provider): string {
   if (!p.baseUrl.includes("{project}")) return p.baseUrl;
-  const project = secretValue(p.projectEnv, p.projectFile);
+  const project = secretValue(p.projectEnv, p.projectFile) || serviceAccount(p)?.project_id || "";
   return /^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(project) ? p.baseUrl.replaceAll("{project}", project) : "";
 }
 
 function ready(p: Provider): boolean {
-  return Boolean(keyFor(p) && baseUrlFor(p));
+  return Boolean(keyFor(p) && baseUrlFor(p) && (p.auth !== "google-service-account" || serviceAccount(p)));
 }
 
 /** The online models that can be used now (their provider has a key, and a project if it needs one). */
@@ -108,6 +150,7 @@ export function remoteProblem(name: string): string | undefined {
   for (const p of loadConfig().providers) {
     if (!p.models.some((m) => m.name === name)) continue;
     if (!keyFor(p)) return `${name} needs a ${p.label} API key, and this server doesn't have one yet.`;
+    if (p.auth === "google-service-account" && !serviceAccount(p)) return `${name} needs a ${p.label} service-account key, and the saved one doesn't read as one.`;
     if (!baseUrlFor(p)) return `${name} needs the ${p.label} project ID, and this server doesn't have it yet.`;
   }
   return undefined;
@@ -147,10 +190,11 @@ export async function* remoteChatStream(body: Record<string, unknown>, signal: A
   const r = findRemote(String(body.model));
   if (!r) throw new Error(remoteProblem(String(body.model)) ?? `The model "${String(body.model)}" isn't available.`);
   const started = Date.now();
-  const key = keyFor(r.provider);
+  const sa = serviceAccount(r.provider);
+  const key = sa ? await googleToken(r.provider, sa) : keyFor(r.provider);
   const res = await fetch(`${baseUrlFor(r.provider).replace(/\/+$/, "")}/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(r.provider.authHeader ? { [r.provider.authHeader]: key } : { Authorization: `Bearer ${key}` }) },
+    headers: { "Content-Type": "application/json", ...(r.provider.authHeader && !sa ? { [r.provider.authHeader]: key } : { Authorization: `Bearer ${key}` }) },
     body: JSON.stringify(toChatRequest(body, r.model)),
     signal,
   });
