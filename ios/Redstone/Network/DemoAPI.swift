@@ -48,6 +48,17 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
         both_boys = [p for p in with_tuesday_boy if p[0][0] == p[1][0] == "B"]
         print(len(both_boys), len(with_tuesday_boy), Fraction(len(both_boys), len(with_tuesday_boy)))
         """
+        let grate = """
+        from rsdraw import Drawing
+        d = Drawing("drain-grate", units="in")
+        d.rect(11.5, 11.5, r=0.25)
+        d.hole((0, 0), 0.75)
+        d.bolt_circle(3.0, 6, 0.75)
+        d.bolt_circle(5.8, 12, 0.75, start=15)
+        d.overall()
+        d.check()
+        d.save()
+        """
         let chats: [(String, String, [Message])] = [
             ("c1", "Typed debounce with flush", [
                 Message(id: "m1", role: "user", content: "Write a typed debounce in TypeScript with cancel and flush.", createdAt: now - 60_000),
@@ -78,19 +89,8 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
             ("c6", "Drain grate drawing", [
                 Message(id: "m11", role: "user", content: "Draw an 11.5 inch square drain grate with 19 holes, 0.75 inch each, and give me the DXF.", createdAt: now - 18_000_000),
                 Message(id: "m12", role: "assistant", content: "Here it is: an 11.500\" square plate with 0.250\" corners and 19 holes of 0.750\", one in the centre, 6 on a 3.00\" circle and 12 on a 5.80\" circle turned 15°. The thinnest web between holes is 0.750\" and the nearest hole is 2.574\" from the edge.", createdAt: now - 17_990_000, model: "qwen4:35b-a3b-64k",
-                        tools: [ToolEvent(id: "p2", name: "run_python", label: "from rsdraw import Drawing", status: "done", code: "from rsdraw import Drawing
-d = Drawing(\"drain-grate\", units=\"in\")
-d.rect(11.5, 11.5, r=0.25)
-d.hole((0, 0), 0.75)
-d.bolt_circle(3.0, 6, 0.75)
-d.bolt_circle(5.8, 12, 0.75, start=15)
-d.overall()
-d.check()
-d.save()
-",
-                                          run: PythonRun(stdout: "OK: no holes overlap, and every hole is inside the outline.
-Saved drain-grate.png, drain-grate.dxf
-", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 1830,
+                        tools: [ToolEvent(id: "p2", name: "run_python", label: "from rsdraw import Drawing", status: "done", code: grate,
+                                          run: PythonRun(stdout: "OK: no holes overlap, and every hole is inside the outline.\nSaved drain-grate.png, drain-grate.dxf\n", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 1830,
                                                          files: [RunFile(id: "demo-grate", name: "drain-grate.png", mimeType: "image/png", size: 91_660, kind: "image", width: 900, height: 980),
                                                                  RunFile(id: "demo-grate-dxf", name: "drain-grate.dxf", mimeType: "application/octet-stream", size: 53_629, kind: "file")]))],
                         stats: TurnStats(promptTokens: 4410, tokensPerSecond: 98, firstTokenMs: 900, contextLength: 131072)),
@@ -230,15 +230,7 @@ Saved drain-grate.png, drain-grate.dxf
     func socketRequest(_ path: String) -> URLRequest? { nil }
 
     func data(for path: String) async throws -> Data {
-        if path.contains("demo-grate-dxf") { return Data("0
-SECTION
-2
-ENTITIES
-0
-ENDSEC
-0
-EOF
-".utf8) }
+        if path.contains("demo-grate-dxf") { return Data("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n".utf8) }
         if path.contains("demo-grate") { return Self.grate() }
         // A painted stand-in for generated images and photos.
         let size = CGSize(width: 864, height: 672)
