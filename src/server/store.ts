@@ -210,7 +210,8 @@ export function attachmentPath(id: string): string {
   return path.join(/*turbopackIgnore: true*/ ATTACH_DIR, id);
 }
 
-export async function saveAttachment(a: Attachment, data: Buffer, conversationId?: string): Promise<void> {
+/** kind "file": a file a run_python script saved (RunFile), served only as a download. Never on a user message. */
+export async function saveAttachment(a: Omit<Attachment, "kind"> & { kind: Attachment["kind"] | "file" }, data: Buffer, conversationId?: string): Promise<void> {
   await writeFile(attachmentPath(a.id), data);
   db()
     .prepare(`INSERT OR REPLACE INTO attachments (id, conversation_id, name, mime, size, kind, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)

@@ -75,6 +75,26 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
                                           memory: MemoryChange(action: "saved", id: 4, text: "John is vegetarian."))],
                         stats: TurnStats(promptTokens: 3120, tokensPerSecond: 124, firstTokenMs: 580, contextLength: 131072)),
             ]),
+            ("c6", "Drain grate drawing", [
+                Message(id: "m11", role: "user", content: "Draw an 11.5 inch square drain grate with 19 holes, 0.75 inch each, and give me the DXF.", createdAt: now - 18_000_000),
+                Message(id: "m12", role: "assistant", content: "Here it is: an 11.500\" square plate with 0.250\" corners and 19 holes of 0.750\", one in the centre, 6 on a 3.00\" circle and 12 on a 5.80\" circle turned 15°. The thinnest web between holes is 0.750\" and the nearest hole is 2.574\" from the edge.", createdAt: now - 17_990_000, model: "qwen4:35b-a3b-64k",
+                        tools: [ToolEvent(id: "p2", name: "run_python", label: "from rsdraw import Drawing", status: "done", code: "from rsdraw import Drawing
+d = Drawing(\"drain-grate\", units=\"in\")
+d.rect(11.5, 11.5, r=0.25)
+d.hole((0, 0), 0.75)
+d.bolt_circle(3.0, 6, 0.75)
+d.bolt_circle(5.8, 12, 0.75, start=15)
+d.overall()
+d.check()
+d.save()
+",
+                                          run: PythonRun(stdout: "OK: no holes overlap, and every hole is inside the outline.
+Saved drain-grate.png, drain-grate.dxf
+", stderr: "", exitCode: 0, timedOut: false, truncated: false, ms: 1830,
+                                                         files: [RunFile(id: "demo-grate", name: "drain-grate.png", mimeType: "image/png", size: 91_660, kind: "image", width: 900, height: 980),
+                                                                 RunFile(id: "demo-grate-dxf", name: "drain-grate.dxf", mimeType: "application/octet-stream", size: 53_629, kind: "file")]))],
+                        stats: TurnStats(promptTokens: 4410, tokensPerSecond: 98, firstTokenMs: 900, contextLength: 131072)),
+            ]),
             ("c3", "Lighthouse at dusk", [
                 Message(id: "m5", role: "user", content: "A red brick lighthouse on a rocky coast at dusk, 35mm photo", createdAt: now - 86_400_000),
                 Message(id: "m6", role: "assistant", content: "", createdAt: now - 86_390_000, model: "Z-Image",
@@ -210,6 +230,16 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
     func socketRequest(_ path: String) -> URLRequest? { nil }
 
     func data(for path: String) async throws -> Data {
+        if path.contains("demo-grate-dxf") { return Data("0
+SECTION
+2
+ENTITIES
+0
+ENDSEC
+0
+EOF
+".utf8) }
+        if path.contains("demo-grate") { return Self.grate() }
         // A painted stand-in for generated images and photos.
         let size = CGSize(width: 864, height: 672)
         let image = UIGraphicsImageRenderer(size: size).image { ctx in
@@ -219,6 +249,35 @@ final class DemoAPI: RedstoneAPI, @unchecked Sendable {
             ctx.fill(CGRect(x: 0, y: size.height * 0.62, width: size.width, height: size.height * 0.38))
             UIColor(red: 0.72, green: 0.16, blue: 0.13, alpha: 1).setFill()
             ctx.fill(CGRect(x: size.width * 0.46, y: size.height * 0.2, width: size.width * 0.08, height: size.height * 0.44))
+        }
+        return image.pngData() ?? Data()
+    }
+
+    /// A stand-in drawing: the plate and its 19 holes, drawn the way rsdraw draws them.
+    private static func grate() -> Data {
+        let size = CGSize(width: 900, height: 980)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let plate = CGRect(x: 120, y: 200, width: 660, height: 660)
+            UIColor(red: 0.87, green: 0.89, blue: 0.91, alpha: 1).setFill()
+            UIBezierPath(roundedRect: plate, cornerRadius: 14).fill()
+            let scale = 660 / 11.5, cx = plate.midX, cy = plate.midY, r = 0.375 * scale
+            var centers = [CGPoint(x: cx, y: cy)]
+            for i in 0..<6 { let a = Double(i) * .pi / 3; centers.append(CGPoint(x: cx + 1.5 * scale * cos(a), y: cy - 1.5 * scale * sin(a))) }
+            for i in 0..<12 { let a = (15 + Double(i) * 30) * .pi / 180; centers.append(CGPoint(x: cx + 2.9 * scale * cos(a), y: cy - 2.9 * scale * sin(a))) }
+            UIColor.black.setStroke()
+            for c in centers {
+                let hole = UIBezierPath(ovalIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+                UIColor.white.setFill()
+                hole.fill()
+                hole.lineWidth = 2.5
+                hole.stroke()
+            }
+            let blue = UIColor(red: 0.12, green: 0.37, blue: 0.75, alpha: 1)
+            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 26), .foregroundColor: blue]
+            ("11.500\"" as NSString).draw(at: CGPoint(x: plate.midX - 44, y: plate.maxY + 40), withAttributes: attrs)
+            ("drain-grate.dxf    units: inches" as NSString).draw(at: CGPoint(x: 250, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 30), .foregroundColor: UIColor.black])
         }
         return image.pngData() ?? Data()
     }

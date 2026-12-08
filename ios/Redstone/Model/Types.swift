@@ -143,12 +143,32 @@ struct PythonRun: Codable, Hashable, Sendable {
     var timedOut: Bool
     var truncated: Bool
     var ms: Double
+    /// Files the script saved (drawings, charts, DXF and other downloads), kept by the server as attachments.
+    var files: [RunFile]?
 
     enum CodingKeys: String, CodingKey {
-        case stdout, stderr, truncated, ms
+        case stdout, stderr, truncated, ms, files
         case exitCode = "exit_code"
         case timedOut = "timed_out"
     }
+}
+
+/// A file a run_python script saved, served at /api/attachments/{id}. "image" (PNG, JPEG, GIF, WebP) shows under
+/// the reply; "file" is a download.
+struct RunFile: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var mimeType: String
+    var size: Int
+    var kind: String
+    var width: Int?
+    var height: Int?
+    /// A PNG made from an SVG the script saved: the SVG's name.
+    var previewOf: String?
+
+    var isPicture: Bool { kind == "image" }
+    var path: String { "api/attachments/\(id)" }
+    var downloadPath: String { "api/attachments/\(id)?download=1" }
 }
 
 struct ImageJobSpec: Codable, Hashable, Sendable {
@@ -218,6 +238,19 @@ struct Message: Codable, Hashable, Identifiable, Sendable {
     var status: String?
 
     var isUser: Bool { role == "user" }
+
+    /// Files run_python saved in this reply, the latest of each name (a script that's fixed and run again saves
+    /// over its first try).
+    var runFiles: [RunFile] {
+        var out: [RunFile] = []
+        for tool in tools ?? [] {
+            for file in tool.run?.files ?? [] {
+                out.removeAll { $0.name == file.name }
+                out.append(file)
+            }
+        }
+        return out
+    }
 
     /// Sources in citation order: each tool's results sit at the offset the server numbered them from.
     var citationSources: [Source] {

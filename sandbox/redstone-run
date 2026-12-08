@@ -1,7 +1,9 @@
 #!/bin/sh
-# Runs a Python script from stdin in a fresh bubblewrap sandbox (see README.md). fd 3 carries the seccomp filter
-# that keeps sockets to the families an empty network namespace covers (seccomp.py).
-exec timeout -s KILL 10 \
+# Runs one run_python job from stdin in a fresh bubblewrap sandbox (see README.md): launch.py puts the job's files in
+# /tmp/work, runs the script there (10 s), and sends back what it printed and the files it saved. The outer limit is
+# 12 s so the launcher has time to collect them. fd 3 carries the seccomp filter that keeps sockets to the families
+# an empty network namespace covers (seccomp.py). Fonts are read-only, for matplotlib, graphviz and SVG previews.
+exec timeout -s KILL 12 \
   prlimit --as=1073741824 --cpu=10 --nproc=64 --fsize=10485760 --nofile=64 -- \
   bwrap --unshare-all --die-with-parent --new-session \
     --seccomp 3 \
@@ -9,7 +11,9 @@ exec timeout -s KILL 10 \
     --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
     --ro-bind /etc/alternatives /etc/alternatives \
     --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
+    --ro-bind /etc/fonts /etc/fonts \
+    --ro-bind /var/cache/fontconfig /var/cache/fontconfig \
     --proc /proc --dev /dev \
     --size 67108864 --tmpfs /tmp --chdir /tmp \
-    --clearenv --setenv PATH /usr/bin --setenv HOME /tmp --setenv OPENBLAS_NUM_THREADS 1 \
-    -- /usr/bin/python3 -I - 3< /usr/local/lib/redstone/seccomp.bpf
+    --clearenv --setenv PATH /usr/bin --setenv HOME /tmp --setenv OPENBLAS_NUM_THREADS 1 --setenv MPLBACKEND Agg \
+    -- /usr/bin/python3 -I /usr/local/lib/redstone/launch.py 3< /usr/local/lib/redstone/seccomp.bpf

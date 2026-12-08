@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import { memoryResult, runChat } from "./agent";
 import { generateImage } from "./comfy";
+import { chatFiles, formatRun } from "./runner";
 import * as store from "./store";
 import { withSummary } from "./summary";
 import { textAttachmentBlock } from "@/lib/attachments-format";
@@ -76,10 +77,29 @@ function memoryReplay(m: Message): ChatRequestMessage[] {
   ];
 }
 
-export async function toRequestMessages(messages: Message[], vision: boolean, memory = true): Promise<ChatRequestMessage[]> {
+/**
+ * `sandbox`: the names run_python's working folder has the chat's attached files under (attachment id to name).
+ * Each message with files then says so, so the model can open them in a script by name.
+ */
+/**
+ * An earlier reply's last run_python script that saved files (a drawing, a chart), replayed as the real call and
+ * its result. Other runs aren't replayed (they only checked something, and the reply says what). With this, "make
+ * the holes an inch" edits the script that made the drawing instead of starting over from the reply's text.
+ */
+function drawingReplay(m: Message): ChatRequestMessage[] {
+  const run = [...(m.tools ?? [])].reverse().find((t) => t.name === "run_python" && t.code && t.run?.files?.length);
+  if (!run?.run || !run.code) return [];
+  return [
+    { role: "assistant", content: "", tool_calls: [{ function: { name: "run_python", arguments: { code: run.code } } }] },
+    { role: "tool", tool_name: "run_python", content: formatRun(run.run) },
+  ];
+}
+
+export async function toRequestMessages(messages: Message[], vision: boolean, memory = true, sandbox?: Map<string, string>): Promise<ChatRequestMessage[]> {
   const out = await Promise.all(
     messages.map(async (m): Promise<ChatRequestMessage[]> => {
-      if (m.role === "assistant") return [...(memory ? memoryReplay(m) : []), { role: "assistant" as const, content: m.content }];
+      if (m.role === "assistant")
+        return [...(memory ? memoryReplay(m) : []), ...(sandbox ? drawingReplay(m) : []), { role: "assistant" as const, content: m.content }];
       const parts: string[] = [];
       const images: string[] = [];
       for (const a of m.attachments ?? []) {
@@ -89,6 +109,8 @@ export async function toRequestMessages(messages: Message[], vision: boolean, me
           if (vision) images.push(data.toString("base64"));
         } else parts.push(textAttachmentBlock(a, data.toString("utf8")));
       }
+      const inFolder = (m.attachments ?? []).map((a) => sandbox?.get(a.id)).filter(Boolean);
+      if (inFolder.length) parts.push(`(Also in run_python's working folder as: ${inFolder.join(", ")})`);
       if (m.content) parts.push(m.content);
       return [{ role: "user" as const, content: parts.join("\n\n"), ...(images.length ? { images } : {}) }];
     })
@@ -132,7 +154,8 @@ export async function startTurn(conversationId: string, req: TurnRequest): Promi
 
   switch (req.action) {
     case "send": {
-      const ids = (req.attachmentIds ?? []).filter((id) => store.getAttachment(id));
+      // Only what was uploaded (pictures and text): a file a script saved stays a download.
+      const ids = (req.attachmentIds ?? []).filter((id) => ["image", "text"].includes(store.getAttachment(id)?.kind as string));
       if (!req.content.trim() && !ids.length) throw new TurnError("The message is empty.", 400);
       store.claimAttachments(ids, conversationId);
       userMessage = {
@@ -207,10 +230,13 @@ async function run(t: Turn, req: TurnRequest, history: Message[], imageOnly: { s
       const { getModel } = await import("./ollama");
       const model = await getModel(req.settings.model);
       const memoryOn = req.settings.memory !== false;
-      const toRequest = (ms: Message[]) => toRequestMessages(ms, !!model?.capabilities.includes("vision"), memoryOn);
+      // Files the user attached in this chat, for run_python scripts to open (runner.ts).
+      const files = req.settings.pythonTool !== false ? chatFiles(history) : [];
+      const sandbox = new Map(files.map((f) => [f.id, f.name]));
+      const toRequest = (ms: Message[]) => toRequestMessages(ms, !!model?.capabilities.includes("vision"), memoryOn, sandbox);
       try {
         const memories = memoryOn ? store.memorySnapshot(t.conversationId) : undefined;
-        const base = { ...req.settings, messages: [], memories, conversationId: t.conversationId };
+        const base = { ...req.settings, messages: [], memories, conversationId: t.conversationId, ...(files.length ? { files } : {}) };
         // A long chat sends a summary of its older messages instead of all of them (summary.ts).
         const before = Date.now();
         const fitted = model ? await withSummary(base, model, history, toRequest, emit, signal) : { messages: await toRequest(history) };

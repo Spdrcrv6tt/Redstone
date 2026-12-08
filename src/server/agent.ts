@@ -70,7 +70,7 @@ const TOOL_DEFS = {
     function: {
       name: "run_python",
       description:
-        "Run a Python 3 script in an isolated sandbox and return what it prints. Use it to check anything where one slip would change the answer: arithmetic past a single step, counting, probability and combinatorics, dates, small logic puzzles, and what a piece of code prints. No internet, no access to the user's files, 10-second limit, and every call starts fresh, so put everything in one script. Standard library plus numpy and sympy. Only printed output comes back, so print every value you need.",
+        "Run a Python 3 script in an isolated sandbox. Use it to check anything where one slip would change the answer (arithmetic past a single step, counting, probability and combinatorics, dates, small logic puzzles, what a piece of code prints), and to make every drawing, diagram, chart or CAD file. No internet, 10-second limit, and every call starts fresh, so put everything in one script. What it prints comes back to you, so print every value you need. Files it saves in its working folder go to the user: PNG and JPG pictures show under your reply, other files (DXF, SVG, CSV, STL) are offered as downloads. Files the user attached in this chat are in that folder under their names. Standard library plus numpy, sympy, matplotlib, shapely, ezdxf, graphviz, Pillow and rsdraw (exact part drawings: a dimensioned PNG plus a DXF).",
       parameters: {
         type: "object",
         properties: {
@@ -85,7 +85,7 @@ const TOOL_DEFS = {
     function: {
       name: "generate_image",
       description:
-        "Create a new image with the local image model. Use when the user asks you to make, draw, render, design or generate a picture.",
+        "Create a new image with the local image model: photos, illustrations and art. Use when the user asks you to make, render, design or generate a picture. Not for diagrams, technical or CAD drawings, plans, charts, maps, or anything with exact sizes, numbers or text: it paints by eye and can't place anything exactly. Draw those with run_python.",
       parameters: {
         type: "object",
         properties: {
@@ -152,6 +152,24 @@ const TOOL_DEFS = {
     },
   },
 } as const;
+
+/**
+ * How the model draws: in code, with every coordinate computed, through run_python (the way Claude makes a
+ * dimensioned drawing). Painting it with the image model, or by eye in ASCII, gets the geometry wrong: John's
+ * DXF check came back as ASCII art after two wrong tries at the corner arcs. agent/eval/drawing_eval.py measures it.
+ */
+const DRAWING_RULES = `Drawings, diagrams, charts and CAD files: make them with run_python, never by eye. The script computes every coordinate (hole centres from r*cos and r*sin, spacing from the sizes) and saves the picture as a file, which the user sees under your reply. Never draw with text characters or ASCII art, never use generate_image for them, and don't link the picture or repeat a saved file's contents in your reply.
+- Flat parts (plates, brackets, gaskets, grates, anything with holes, anything to cut or dimension): use rsdraw. It saves a dimensioned PNG and a matching DXF from the same geometry:
+    from rsdraw import Drawing
+    d = Drawing("bracket", units="in")    # or "mm"
+    d.rect(6, 4, r=0.25)                  # outline centred on (0, 0); also d.disc(dia) and d.outline([(x, y), ...])
+    d.hole((-2, 1), 0.5)                  # also d.bolt_circle(dia, count, hole_dia, start=deg), d.slot(p1, p2, width), d.cutout_rect(w, h, r=0, center=(x, y))
+    d.overall(); d.dim((x1, y1), (x2, y2)); d.dia((-2, 1)); d.note("4x 0.500 in holes")
+    d.check()                             # prints the size, thinnest material between holes and to the edge, and any PROBLEM
+    d.save()                              # bracket.png and bracket.dxf
+- To check or show a DXF the user attached: import rsdraw; rsdraw.show_dxf("their-file.dxf") prints what's in it (units, size, holes and hole circles, problems) and saves a dimensioned PNG of it.
+- Charts and plots: matplotlib, saved with plt.savefig("name.png", dpi=150, bbox_inches="tight"). Flowcharts and other box-and-arrow diagrams: graphviz (g = graphviz.Digraph(format="png"), then g.render("name", cleanup=True)). Anything else: matplotlib, or SVG written to name.svg (a PNG preview is made for it).
+- Print checks in the same script (sizes, spacing, overlaps, that every label fits) and read them before you answer. If one fails, fix the script and run it again under the same file name. Then say in a sentence or two what it shows and give the numbers that matter.`;
 
 export const MEMORY_TOOLS = ["remember", "update_memory", "forget"] as const;
 const isMemoryTool = (name: string) => (MEMORY_TOOLS as readonly string[]).includes(name);
@@ -252,7 +270,7 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
     if (tools.includes("image_search")) lines.push("- image_search: show real photos when the user wants to see what something looks like.");
     if (tools.includes("generate_image"))
       lines.push(
-        "- generate_image: when asked to create an image, call it once with a rich, specific prompt. It renders after your reply, so describe in one or two sentences what you asked for and do not claim to see the result."
+        "- generate_image: when asked to create an image (a photo, an illustration, art), call it once with a rich, specific prompt. It renders after your reply, so describe in one or two sentences what you asked for and do not claim to see the result. Never use it for diagrams, drawings with dimensions, plans or charts."
       );
     if (tools.includes("run_python"))
       lines.push(
@@ -261,7 +279,9 @@ function systemPrompt(req: ChatRequest, model: ModelInfo | undefined, tools: Too
         "- the question asks what code prints or returns: run that exact code;",
         "- the answer needs arithmetic beyond one simple step, counting, probability, or solving a small logic puzzle: compute it, or brute-force it when the space is small;",
         "- you've worked something out by hand and a short script could check it.",
-        "If the result disagrees with your reasoning, figure out why before answering; usually the tool is right. Don't use it for conversation, opinions, or facts you'd have to look up."
+        "If the result disagrees with your reasoning, figure out why before answering; usually the tool is right. Don't use it for conversation, opinions, or facts you'd have to look up.",
+        "",
+        DRAWING_RULES
       );
   }
   if (tools.includes("remember")) lines.push("", memoryPrompt(req.memories ?? [], req.displayName?.trim() || "The user"));
@@ -493,7 +513,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
         const args = parseArgs(call);
         const id = `t${++toolSeq}`;
         try {
-          return { name, content: await runTool(name, args, id, sources, emit, signal, () => ++imageJobs, req.conversationId) };
+          return { name, content: await runTool(name, args, id, sources, emit, signal, () => ++imageJobs, req.conversationId, req.files) };
         } catch (e) {
           const message = (e as Error).message;
           emit({ t: "tool_end", id, ok: false, error: message });
@@ -674,7 +694,8 @@ async function runTool(
   emit: Emit,
   signal: AbortSignal,
   nextImageJob: () => number,
-  conversationId?: string
+  conversationId?: string,
+  files?: ChatRequest["files"]
 ): Promise<string> {
   switch (name) {
     case "web_search": {
@@ -716,7 +737,7 @@ async function runTool(
       emit({ t: "tool_start", id, name, label: firstLine.slice(0, 120), code: code.slice(0, 60_000) });
       let run;
       try {
-        run = await runPython(code, signal);
+        run = await runPython(code, signal, files ?? [], conversationId);
       } catch (e) {
         if (signal.aborted) throw e;
         // The turn goes on: the model reads the error and answers without the tool.

@@ -27,6 +27,18 @@ final class PythonToolTests: XCTestCase {
         XCTAssertEqual(m.tools?.first?.run?.exitCode, 9)
     }
 
+    func testSavedFilesDecodeAndTheLatestOfEachNameShows() throws {
+        let first = #"{"stdout":"","stderr":"","exit_code":0,"timed_out":false,"truncated":false,"ms":900,"files":[{"id":"f1","name":"plate.png","mimeType":"image/png","size":1000,"kind":"image","width":800,"height":600},{"id":"f2","name":"plate.dxf","mimeType":"application/octet-stream","size":2000,"kind":"file"}]}"#
+        let second = #"{"stdout":"","stderr":"","exit_code":0,"timed_out":false,"truncated":false,"ms":950,"files":[{"id":"f3","name":"plate.png","mimeType":"image/png","size":1100,"kind":"image","width":800,"height":600}]}"#
+        let saved = #"{"id":"c","role":"assistant","content":"","createdAt":0,"tools":[{"id":"t3","name":"run_python","label":"","status":"done","run":\#(first)},{"id":"t4","name":"run_python","label":"","status":"done","run":\#(second)}]}"#
+        let m = try JSONDecoder().decode(Message.self, from: Data(saved.utf8))
+        let files = m.runFiles
+        XCTAssertEqual(files.map(\.id), ["f2", "f3"], "the fixed drawing replaces the first; the DXF stays")
+        XCTAssertEqual(files.last?.isPicture, true)
+        XCTAssertEqual(files.first?.downloadPath, "api/attachments/f2?download=1")
+        XCTAssertEqual(files.last?.width, 800)
+    }
+
     func testTurnSettingsSendThePythonSwitch() throws {
         var s = TurnSettings(model: "qwen4:35b-a3b-64k", searchMode: "auto", imageTool: true)
         XCTAssertTrue(s.pythonTool, "on unless turned off")

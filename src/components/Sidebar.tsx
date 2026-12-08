@@ -41,6 +41,7 @@ import { useSwipeDrawer } from "@/lib/swipe";
 import { api } from "@/lib/api";
 import { useMediaQuery } from "@/lib/hooks";
 import type { ConversationMeta, Message } from "@/lib/types";
+import { runFiles } from "./RunFiles";
 
 const useStyles = makeStyles({
   drawer: { width: "272px", backgroundColor: "var(--rs-side)", borderRight: "none" },
@@ -123,6 +124,8 @@ export function toMarkdown(meta: ConversationMeta, messages: Message[]): string 
     out.push(m.role === "user" ? "## You" : `## ${m.model ?? "Assistant"}`, "");
     if (m.attachments?.length) out.push(`_Attached: ${m.attachments.map((a) => a.path || a.name).join(", ")}_`, "");
     if (m.content) out.push(m.content, "");
+    for (const f of runFiles(m.tools))
+      out.push(f.kind === "image" ? `![${f.name}](${location.origin}/api/attachments/${f.id})` : `[${f.name}](${location.origin}/api/attachments/${f.id}?download=1)`, "");
     for (const img of m.images ?? []) if (img.url) out.push(`![${img.spec.prompt.slice(0, 80)}](${location.origin}${img.url})`, "");
     const sources = m.tools?.flatMap((t) => t.sources ?? []) ?? [];
     if (sources.length) out.push("Sources:", ...sources.map((src, i) => `${i + 1}. [${src.title}](${src.url})`), "");

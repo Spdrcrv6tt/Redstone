@@ -107,7 +107,12 @@ const PythonRow = memo(function PythonRow({ tool }: { tool: ToolEvent }) {
               {run.stderr && <pre className="py-stderr">{run.stderr}</pre>}
               {!run.stdout && !run.stderr && <span className="py-note">No output</span>}
               <span className="py-note">
-                {[run.timed_out ? "Stopped at the 10 s limit" : `Exit code ${run.exit_code}`, run.truncated ? "output cut to 8 KB" : "", `${(run.ms / 1000).toFixed(1)} s`]
+                {[
+                  run.timed_out ? "Stopped at the 10 s limit" : `Exit code ${run.exit_code}`,
+                  run.truncated ? "output cut to 8 KB" : "",
+                  `${(run.ms / 1000).toFixed(1)} s`,
+                  run.files?.length ? `saved ${run.files.map((f) => f.name).join(", ")}` : "",
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </span>

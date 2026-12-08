@@ -197,6 +197,27 @@ final class ScreenshotTests: XCTestCase {
             }
         }
 
+        // A drawing from run_python under the reply, with its DXF as a download.
+        if app.buttons["Chats"].waitForExistence(timeout: 5) {
+            app.buttons["Chats"].tap()
+            let drawingChat = app.buttons["Drain grate drawing"]
+            if drawingChat.waitForExistence(timeout: 3) {
+                drawingChat.tap()
+                sleep(1)
+                snap("21b-drawing")
+                let download = app.buttons["Download drain-grate.dxf"].firstMatch
+                for _ in 0..<3 where !(download.exists && download.isHittable) { app.swipeUp() }
+                XCTAssertTrue(download.exists, "the DXF shows as a download under the drawing")
+                snap("21c-drawing-download")
+            }
+            if app.buttons["Chats"].waitForExistence(timeout: 5) {
+                app.buttons["Chats"].tap()
+                let newChat = app.buttons["New chat"].firstMatch
+                if newChat.waitForExistence(timeout: 3) { newChat.tap() }
+                sleep(1)
+            }
+        }
+
         // Memory: the "Saved to memory" line in a reply, then Settings > Saved memories.
         if app.buttons["Chats"].waitForExistence(timeout: 5) {
             app.buttons["Chats"].tap()

@@ -193,6 +193,10 @@ struct AssistantBody: View {
                         return .handled
                     })
             }
+            let files = message.runFiles
+            if !files.isEmpty {
+                RunFilesView(files: files)
+            }
             ForEach(message.images ?? []) { img in
                 GeneratedImageView(image: img, messageId: message.id, chat: chat, live: streaming || chat.live?.message.id == message.id)
             }

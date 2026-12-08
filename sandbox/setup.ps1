@@ -1,9 +1,10 @@
 # Builds the redstone-sandbox WSL distro that Redstone chat's run_python tool runs code in (see README.md).
 # Run as John (WSL distros are registered per user); no admin needed. It installs a fresh Ubuntu 24.04 (never a
 # copy of an existing distro), provisions it, then restarts it so its wsl.conf (no drives, no interop) applies.
-param([string]$Location = 'D:\OLLAMA_HOST\redstone-data\sandbox-distro')
+# -Name builds a second one for testing (the runner takes REDSTONE_SANDBOX_DISTRO).
+param([string]$Location = 'D:\OLLAMA_HOST\redstone-data\sandbox-distro', [string]$Name = 'redstone-sandbox')
 $ErrorActionPreference = 'Stop'
-$name = 'redstone-sandbox'
+$name = $Name
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Get-Distros { ((wsl.exe -l -q) -join "`n") -replace "`0", '' -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ } }

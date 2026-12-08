@@ -74,7 +74,8 @@ async function transcript(messages: Message[]): Promise<string> {
       else if (t.name === "image_search") did.push(`[showed photos of: ${t.label}]`);
       else if (t.name === "run_python") {
         const run = t.run ? `\n[it printed]\n${clip(t.run.stdout || t.run.stderr, 1_500)}` : "";
-        did.push(`[ran Python]\n${clip(t.code ?? "", 3_000)}${run}`);
+        const saved = t.run?.files?.length ? `\n[it saved: ${t.run.files.map((f) => f.name).join(", ")}]` : "";
+        did.push(`[ran Python]\n${clip(t.code ?? "", 3_000)}${run}${saved}`);
       } else if (t.memory) did.push(`[memory ${t.memory.action}, m${t.memory.id}: ${t.memory.text}]`);
     }
     for (const img of m.images ?? []) if (img.status === "done") did.push(`[made an image: ${img.spec.prompt}]`);

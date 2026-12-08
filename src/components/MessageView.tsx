@@ -25,6 +25,7 @@ import type { Attachment, GeneratedImage, Message, Source, ToolEvent, TurnStats 
 import { Markdown } from "./Markdown";
 import { EmberDots, Thinking } from "./Thinking";
 import { ToolActivity } from "./ToolActivity";
+import { RunFiles } from "./RunFiles";
 import { ImageCard } from "./ImageCard";
 import { DebugDetails } from "./DebugDetails";
 
@@ -208,6 +209,7 @@ function AssistantBody({ messageId, content, thinking, thinkingMs, thinkingLive,
         </div>
       )}
       {content && <Markdown text={content} streaming={streaming} sources={sources} messageId={messageId} />}
+      <RunFiles tools={tools} />
       {!!images?.length && (
         <div className={s.images}>
           {images.map((img) => (

@@ -93,6 +93,24 @@ export interface PythonRun {
   timed_out: boolean;
   truncated: boolean;
   ms: number;
+  /** Files the script saved in its working folder, kept as attachments of the chat. */
+  files?: RunFile[];
+}
+
+/**
+ * A file a run_python script saved: a drawing, a chart, a DXF. Served at /api/attachments/{id}. Pictures
+ * ("image": PNG, JPEG, GIF or WebP) show under the reply; anything else ("file") is a download.
+ */
+export interface RunFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: "image" | "file";
+  width?: number;
+  height?: number;
+  /** A PNG made from an SVG the script saved: the SVG's name. */
+  previewOf?: string;
 }
 
 export interface ImageJobSpec {
@@ -190,6 +208,8 @@ export interface ChatRequest {
   memories?: MemoryEntry[];
   /** Where memories saved in this reply came from. */
   conversationId?: string;
+  /** Files attached in this chat that a run_python script can open, by their names in its folder (server-filled). */
+  files?: { id: string; name: string; size: number }[];
   /** A long chat's summary of its older messages, which `messages` then leaves out (server/summary.ts). */
   summary?: string;
   /** How many stored messages that summary stands in for. */

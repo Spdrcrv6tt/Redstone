@@ -237,6 +237,7 @@ struct PythonRunView: View {
         if run.stdout.isEmpty && run.stderr.isEmpty { parts.append("no output") }
         if run.truncated { parts.append("output cut to 8 KB") }
         parts.append(String(format: "%.1f s", run.ms / 1000))
+        if let files = run.files, !files.isEmpty { parts.append("saved " + files.map(\.name).joined(separator: ", ")) }
         return parts.joined(separator: " · ")
     }
 }

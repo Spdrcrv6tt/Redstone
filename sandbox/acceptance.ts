@@ -8,7 +8,17 @@ import os from "node:os";
 const SHARED = process.env.REDSTONE_DATA_DIR || "D:\\OLLAMA_HOST\\redstone-data";
 const { port, key } = JSON.parse(readFileSync(`${SHARED}\\runner.json`, "utf8")) as { port: number; key: string };
 const BASE = `http://127.0.0.1:${port}`;
-const DISTRO = "redstone-sandbox";
+const DISTRO = process.env.REDSTONE_SANDBOX_DISTRO || "redstone-sandbox";
+
+interface RunFile {
+  name: string;
+  size: number;
+  data: string;
+  mime?: string;
+  width?: number;
+  height?: number;
+  preview_of?: string;
+}
 
 interface Run {
   stdout: string;
@@ -17,11 +27,13 @@ interface Run {
   timed_out: boolean;
   truncated: boolean;
   ms: number;
+  files?: RunFile[];
 }
 
-async function run(code: string, headers: Record<string, string> = { "x-redstone-runner-key": key }): Promise<Run & { status: number; wall: number }> {
+async function run(code: string, files: { name: string; data: string }[] = []): Promise<Run & { status: number; wall: number }> {
   const t0 = Date.now();
-  const res = await fetch(`${BASE}/run`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ code }) });
+  const headers = { "x-redstone-runner-key": key };
+  const res = await fetch(`${BASE}/run`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ code, files }) });
   const body = (await res.json()) as Run;
   return { ...body, status: res.status, wall: Date.now() - t0 };
 }
@@ -167,6 +179,50 @@ try {
 }
 check("13 token and local only", noKey.status === 403 && badKey.status === 403 && !reach.some((x) => x.includes("CONNECTED")) && !fromWsl.includes("CONNECTED"),
   `no token: ${noKey.status}, wrong token: ${badKey.status}; this PC's network addresses: ${reach.join(", ")}; from WSL via ${gateway}: ${fromWsl}`);
+
+// 14-18: files in and out (the drawing tool).
+const b64 = (s: string) => Buffer.from(s).toString("base64");
+const unb64 = (f?: RunFile) => (f ? Buffer.from(f.data, "base64") : Buffer.alloc(0));
+const py = (...l: string[]) => l.join("\n");
+r = await run('import os; print(os.getcwd(), sorted(os.listdir()), open("parts.csv").read().strip())', [{ name: "parts.csv", data: b64("a,1\nb,2") }]);
+check("14 a file goes in", r.exit_code === 0 && r.stdout.trim() === "/tmp/work ['parts.csv'] a,1\nb,2", brief(r));
+r = await run(
+  py(
+    "from rsdraw import Drawing",
+    "d = Drawing('grate', units='in')",
+    "d.rect(11.5, 11.5, r=0.25)",
+    "d.hole((0, 0), 0.75)",
+    "d.bolt_circle(3.0, 6, 0.75)",
+    "d.bolt_circle(5.8, 12, 0.75, start=15)",
+    "d.overall()",
+    "d.check()",
+    "d.save()"
+  )
+);
+const png = r.files?.find((f) => f.name === "grate.png");
+const dxf = r.files?.find((f) => f.name === "grate.dxf");
+check(
+  "15 a drawing comes back",
+  r.exit_code === 0 && !!png && unb64(png).subarray(1, 4).toString() === "PNG" && (png.width ?? 0) > 500 && /SECTION/.test(unb64(dxf).toString()) && /Thinnest material between holes: 0\.750/.test(r.stdout),
+  `${brief(r)}; files: ${(r.files ?? []).map((f) => `${f.name} ${f.size} B${f.width ? ` ${f.width}x${f.height}` : ""}`).join(", ")}`
+);
+r = await run(py("from rsdraw import show_dxf", "show_dxf('grate.dxf', png='seen.png')"), dxf ? [{ name: "grate.dxf", data: dxf.data }] : []);
+check("16 a DXF is read back", r.exit_code === 0 && /6x .*0\.750/.test(r.stdout) && /12x .*0\.750/.test(r.stdout) && !!r.files?.some((f) => f.name === "seen.png") && !r.files?.some((f) => f.name === "grate.dxf"), brief(r));
+r = await run(
+  py(
+    "import matplotlib.pyplot as plt",
+    "plt.plot([0, 1], [1, 0])",
+    "plt.savefig('line.svg')",
+    "import graphviz",
+    "g = graphviz.Digraph()",
+    "g.edge('a', 'b')",
+    "g.render('flow', format='png', cleanup=True)"
+  )
+);
+const names = (r.files ?? []).map((f) => f.name).sort();
+check("17 SVG preview and graphviz", r.exit_code === 0 && names.join(",") === "flow.png,line.png,line.svg" && r.files!.find((f) => f.name === "line.png")?.preview_of === "line.svg", `${brief(r)}; files: ${names.join(", ")}`);
+r = await run(py("for i in range(20): open(f'f{i}.txt', 'w').write('x')", "open('big.bin', 'wb').write(b'0' * 9 * 1024 * 1024)", "open('big2.bin', 'wb').write(b'0' * 9 * 1024 * 1024)"));
+check("18 at most 12 files, 16 MB back", r.exit_code === 0 && (r.files?.length ?? 0) <= 12 && (r.files ?? []).reduce((n, f) => n + f.size, 0) <= 16 * 1024 * 1024 && /not returned, over the limit/.test(r.stderr), `${brief(r)}; ${(r.files ?? []).length} files back`);
 
 // Queue: four 2-second scripts at once run two at a time (about 4 s, not 2 or 8).
 const t0 = Date.now();

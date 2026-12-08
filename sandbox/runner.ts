@@ -2,7 +2,8 @@
 //
 // The code runs in the redstone-sandbox WSL distro (no Windows drives, no interop) inside bubblewrap (no network,
 // a fresh 64 MB /tmp, nothing kept between runs), with time, memory, process and file-size limits set by
-// /usr/local/bin/redstone-run. This service only starts wsl.exe and passes the code over stdin.
+// /usr/local/bin/redstone-run. This service only starts wsl.exe and passes the job over stdin: the code, plus any
+// files from the chat the script may open. What comes back is what it printed and the files it saved (launch.py).
 //
 // It runs as John's Windows user, because WSL distros are registered per user (the Redstone web server runs as
 // LocalSystem and never starts anything itself). It listens on 127.0.0.1 only, and every request needs the token
@@ -16,17 +17,34 @@ import path from "node:path";
 const PORT = Number(process.env.REDSTONE_RUNNER_PORT || 3031);
 const SHARED = process.env.REDSTONE_DATA_DIR || "D:\\OLLAMA_HOST\\redstone-data";
 const DISTRO = process.env.REDSTONE_SANDBOX_DISTRO || "redstone-sandbox";
-const RUN_SCRIPT = "/usr/local/bin/redstone-run";
+const RUN_SCRIPT = process.env.REDSTONE_RUN_SCRIPT || "/usr/local/bin/redstone-run";
 /** Bytes kept from each of stdout and stderr. */
 const CAP = 8 * 1024;
-/** wsl.exe is killed if it isn't done by then (the script inside stops Python at 10 s). */
-const HARD_KILL_MS = 15_000;
+/** wsl.exe is killed if it isn't done by then (the script inside stops Python at 10 s, the sandbox at 12 s). */
+const HARD_KILL_MS = 17_000;
 const SLOTS = 2;
 const MAX_QUEUE = 16;
 const MAX_CODE_BYTES = 256 * 1024;
+/** Files sent in with a job: at most this many bytes in all (each file is also capped at 10 MB inside). */
+const MAX_IN_BYTES = 24 * 1024 * 1024;
+/** What a job may send back: what it printed (8 KB) plus its files (16 MB, base64), with room to spare. */
+const MAX_OUT_BYTES = 26 * 1024 * 1024;
 
 const key = randomBytes(32).toString("hex");
 const keyBuf = Buffer.from(key);
+
+/** A file a script saved in its working folder (base64), as launch.py reports it. */
+export interface RunFile {
+  name: string;
+  size: number;
+  data: string;
+  /** Set for PNG, JPEG, GIF and WebP (from the file's first bytes, not its name). */
+  mime?: string;
+  width?: number;
+  height?: number;
+  /** A PNG made from an SVG the script saved: the SVG's name. */
+  preview_of?: string;
+}
 
 export interface RunResult {
   stdout: string;
@@ -35,6 +53,13 @@ export interface RunResult {
   timed_out: boolean;
   truncated: boolean;
   ms: number;
+  files: RunFile[];
+}
+
+export interface InFile {
+  name: string;
+  /** base64 */
+  data: string;
 }
 
 // ---------- at most SLOTS runs at once, the rest wait in order ----------
@@ -70,19 +95,23 @@ function killTree(pid: number | undefined) {
   if (pid) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
 }
 
-export function runPython(code: string): Promise<RunResult> {
+export function runPython(code: string, files: InFile[] = []): Promise<RunResult> {
   return new Promise((done) => {
     const started = Date.now();
+    const boundary = `--redstone-${randomBytes(12).toString("hex")}--`;
     const child = spawn("wsl.exe", ["-d", DISTRO, "-u", "sandbox", "--exec", RUN_SCRIPT], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     const sinks = { out: [] as Buffer[], err: [] as Buffer[] };
     const kept = { out: 0, err: 0 };
+    // stdout carries the files after the boundary, so it may be large; launch.py has already cut what the script
+    // printed to 8 KB.
+    const caps = { out: MAX_OUT_BYTES, err: CAP };
     let truncated = false;
     const take = (which: "out" | "err") => (b: Buffer) => {
       // Past the cap, keep reading (and dropping) so a chatty script finishes instead of blocking on a full pipe.
-      const room = CAP - kept[which];
+      const room = caps[which] - kept[which];
       if (room <= 0) {
         truncated = true;
         return;
@@ -107,20 +136,48 @@ export function runPython(code: string): Promise<RunResult> {
       const ms = Date.now() - started;
       // At the 10 s limit (wall clock or CPU), timeout -s KILL kills itself too, and wsl.exe reports a Linux process
       // killed by a signal as that signal's number: 9. (A script that kills itself comes back as 137 through bwrap.)
-      const timedOut = killed || ([9, 24, 124, 137, 152].includes(exit) && ms >= 9_000);
+      let timedOut = killed || ([9, 24, 124, 137, 152].includes(exit) && ms >= 9_000);
+      let out = Buffer.concat(sinks.out);
+      let exitCode = exit;
+      let files: RunFile[] = [];
+      // launch.py: what the script printed, the boundary, then {exit_code, timed_out, truncated, files}. Without
+      // the boundary (the sandbox was killed, or an older run script) stdout is all the script's.
+      const at = out.lastIndexOf(Buffer.from(`\n${boundary}\n`));
+      if (at >= 0) {
+        try {
+          const meta = JSON.parse(out.subarray(at + boundary.length + 2).toString("utf8")) as {
+            exit_code?: number;
+            timed_out?: boolean;
+            truncated?: boolean;
+            files?: RunFile[];
+          };
+          out = out.subarray(0, at);
+          if (typeof meta.exit_code === "number") exitCode = meta.exit_code;
+          timedOut ||= meta.timed_out === true;
+          truncated ||= meta.truncated === true;
+          files = (meta.files ?? []).filter((f) => f && typeof f.name === "string" && typeof f.data === "string");
+        } catch {
+          out = out.subarray(0, at);
+          extraErr += "\n(the files this run saved couldn't be read back)";
+        }
+      } else if (out.length > CAP) {
+        out = out.subarray(0, CAP);
+        truncated = true;
+      }
       done({
-        stdout: decode(Buffer.concat(sinks.out)),
+        stdout: decode(out),
         stderr: decode(Buffer.concat(sinks.err)) + extraErr,
-        exit_code: exit,
+        exit_code: exitCode,
         timed_out: timedOut,
         truncated,
         ms,
+        files,
       });
     };
     child.on("error", (e) => finish(-1, `Couldn't start the sandbox: ${e.message}`));
     child.on("close", (code, signal) => finish(code ?? (signal ? 137 : -1)));
     child.stdin.on("error", () => undefined); // it may exit before reading everything
-    child.stdin.end(code);
+    child.stdin.end(`#redstone-bundle ${boundary}\n${JSON.stringify({ code, files })}`);
   });
 }
 
@@ -150,7 +207,7 @@ function readBody(req: IncomingMessage): Promise<string | null> {
     let size = 0;
     req.on("data", (b: Buffer) => {
       size += b.length;
-      if (size > MAX_CODE_BYTES * 2) {
+      if (size > MAX_CODE_BYTES * 2 + MAX_IN_BYTES * 1.4) {
         resolve(null);
         req.destroy();
         return;
@@ -225,22 +282,27 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const raw = await readBody(req);
   if (raw === null) return send(res, 413, { error: "The script is too long." });
   let code: unknown;
+  let files: InFile[] = [];
   try {
-    code = (JSON.parse(raw) as { code?: unknown }).code;
+    const body = JSON.parse(raw) as { code?: unknown; files?: unknown };
+    code = body.code;
+    if (Array.isArray(body.files))
+      files = body.files.filter((f): f is InFile => !!f && typeof f.name === "string" && typeof f.data === "string").slice(0, 32);
   } catch {
-    return send(res, 400, { error: "Send JSON: {\"code\": \"...\"}" });
+    return send(res, 400, { error: "Send JSON: {\"code\": \"...\", \"files\": [{\"name\", \"data\"}]}" });
   }
   if (typeof code !== "string" || !code.trim()) return send(res, 400, { error: "code is required." });
   if (Buffer.byteLength(code) > MAX_CODE_BYTES) return send(res, 413, { error: "The script is too long." });
+  if (files.reduce((n, f) => n + f.data.length * 0.75, 0) > MAX_IN_BYTES) return send(res, 413, { error: "The files are too large for the sandbox." });
   if (waiting.length >= MAX_QUEUE) return send(res, 503, { error: "The sandbox is busy; try again shortly." });
   const release = await acquire();
   try {
     // Wait for the distro if it's starting, so a slow start doesn't eat the run's 15 s.
     await ensureUp();
-    const result = await runPython(code);
+    const result = await runPython(code, files);
     runs++;
     // What ran is logged by size only: it's from John's chats.
-    console.log(`[${new Date().toISOString()}] run ${runs}: ${Buffer.byteLength(code)} B, exit ${result.exit_code}, ${result.ms} ms${result.timed_out ? ", timed out" : ""}${result.truncated ? ", truncated" : ""}`);
+    console.log(`[${new Date().toISOString()}] run ${runs}: ${Buffer.byteLength(code)} B, ${files.length} in, ${result.files.length} out, exit ${result.exit_code}, ${result.ms} ms${result.timed_out ? ", timed out" : ""}${result.truncated ? ", truncated" : ""}`);
     return send(res, 200, result);
   } finally {
     release();

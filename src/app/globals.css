@@ -746,6 +746,58 @@ body {
   white-space: pre-wrap;
 }
 
+/* ---------- Files from run_python (drawings, charts, downloads) ---------- */
+
+.run-files {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 8px 0 4px;
+}
+/* Drawings are made on white; they stay on white in the dark theme too. */
+.run-frame {
+  background: #fff;
+}
+.run-downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.run-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--colorNeutralStroke2);
+  border-radius: 10px;
+  background: var(--colorNeutralBackground1);
+  color: var(--colorNeutralForeground1);
+  text-decoration: none;
+  font-size: var(--fontSizeBase300);
+}
+.run-file:hover {
+  background: var(--colorNeutralBackground1Hover);
+}
+.run-file:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 2px;
+}
+.run-file-icon {
+  flex: 0 0 auto;
+  font-size: 18px;
+  color: var(--colorNeutralForeground2);
+}
+.run-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-file-size {
+  color: var(--colorNeutralForeground3);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Composer ---------- */
 
 .composer-wrap {
