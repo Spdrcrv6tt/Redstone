@@ -1,14 +1,74 @@
 {
-  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Gemini's models are paid from the Google Cloud credit on the key's project; its model list is filled in from the key's own list (GET /models). OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
+  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Gemini runs on Google Cloud's Vertex AI, paid from the project's Cloud billing (its credit first); the key goes in an x-goog-api-key header and the project ID ({project}) comes from projectEnv or projectFile, like the key. OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
   "localHelper": "qwen4:35b-a3b-64k",
   "providers": [
     {
-      "id": "gemini",
-      "label": "Google Gemini",
-      "baseUrl": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "id": "vertex",
+      "label": "Google Cloud",
+      "baseUrl": "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi",
       "keyEnv": "REDSTONE_GEMINI_API_KEY",
       "keyFile": "keys/gemini.key",
-      "models": []
+      "authHeader": "x-goog-api-key",
+      "projectEnv": "REDSTONE_VERTEX_PROJECT",
+      "projectFile": "keys/vertex.project",
+      "models": [
+        {
+          "name": "gemini-3.8-flash:vertex",
+          "id": "google/gemini-3.8-flash",
+          "family": "gemini",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "thinkDefault": "medium",
+          "effort": {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "high",
+            "max": "high",
+            "on": "medium",
+            "off": "low"
+          }
+        },
+        {
+          "name": "gemini-3.5-flash-lite:vertex",
+          "id": "google/gemini-3.5-flash-lite",
+          "family": "gemini",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "thinkDefault": "low",
+          "effort": {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "high",
+            "max": "high",
+            "on": "medium",
+            "off": "low"
+          }
+        }
+      ]
     },
     {
       "id": "openrouter",

@@ -8,7 +8,9 @@ import { providerError, sseData, StreamTranslator, toChatRequest, type CompatChu
  * Models from online services (Amazon Bedrock first), offered beside the Ollama models. config/models.json lists
  * them; ollama.ts merges them into the model list and sends their chats here. Each provider speaks the OpenAI Chat
  * Completions API, so one client serves them all. A provider's key comes from its environment variable or from its
- * key file in the data folder (deploy/set-provider-key.ps1); without one its models aren't offered.
+ * key file in the data folder (deploy/set-provider-key.ps1); without one its models aren't offered. A baseUrl may
+ * hold {project} (Google Cloud's Vertex AI), filled from projectEnv or projectFile the same way, so the project ID
+ * stays out of the public config.
  */
 
 interface Provider {
@@ -17,6 +19,10 @@ interface Provider {
   baseUrl: string;
   keyEnv?: string;
   keyFile?: string;
+  /** The header that carries the key, as is (e.g. "x-goog-api-key"); without it, "Authorization: Bearer <key>". */
+  authHeader?: string;
+  projectEnv?: string;
+  projectFile?: string;
   models: RemoteModel[];
 }
 
@@ -54,11 +60,12 @@ function loadConfig(): ModelsConfig {
 
 const keyCache = new Map<string, { mtime: number; key: string }>();
 
-function keyFor(p: Provider): string {
-  const fromEnv = p.keyEnv ? process.env[p.keyEnv]?.trim() : "";
+/** A value from an environment variable, else from a file inside the data folder (a key, a project ID). */
+function secretValue(env: string | undefined, keyFile: string | undefined): string {
+  const fromEnv = env ? process.env[env]?.trim() : "";
   if (fromEnv) return fromEnv;
-  if (!p.keyFile) return "";
-  const file = path.resolve(DATA_DIR, p.keyFile);
+  if (!keyFile) return "";
+  const file = path.resolve(DATA_DIR, keyFile);
   if (!file.startsWith(DATA_DIR + path.sep)) return "";
   try {
     const mtime = statSync(/*turbopackIgnore: true*/ file).mtimeMs;
@@ -72,9 +79,24 @@ function keyFor(p: Provider): string {
   }
 }
 
-/** The online models that can be used now (their provider has a key). */
+function keyFor(p: Provider): string {
+  return secretValue(p.keyEnv, p.keyFile);
+}
+
+/** The provider's base URL with {project} filled in, or "" while the project isn't set. */
+function baseUrlFor(p: Provider): string {
+  if (!p.baseUrl.includes("{project}")) return p.baseUrl;
+  const project = secretValue(p.projectEnv, p.projectFile);
+  return /^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(project) ? p.baseUrl.replaceAll("{project}", project) : "";
+}
+
+function ready(p: Provider): boolean {
+  return Boolean(keyFor(p) && baseUrlFor(p));
+}
+
+/** The online models that can be used now (their provider has a key, and a project if it needs one). */
 function available(): { model: RemoteModel; provider: Provider }[] {
-  return loadConfig().providers.flatMap((provider) => (keyFor(provider) ? provider.models.map((model) => ({ model, provider })) : []));
+  return loadConfig().providers.flatMap((provider) => (ready(provider) ? provider.models.map((model) => ({ model, provider })) : []));
 }
 
 export function findRemote(name: string): { model: RemoteModel; provider: Provider } | undefined {
@@ -84,7 +106,9 @@ export function findRemote(name: string): { model: RemoteModel; provider: Provid
 /** Why an online model named in the config can't be used, or undefined if no such model is configured. */
 export function remoteProblem(name: string): string | undefined {
   for (const p of loadConfig().providers) {
-    if (p.models.some((m) => m.name === name) && !keyFor(p)) return `${name} needs a ${p.label} API key, and this server doesn't have one yet.`;
+    if (!p.models.some((m) => m.name === name)) continue;
+    if (!keyFor(p)) return `${name} needs a ${p.label} API key, and this server doesn't have one yet.`;
+    if (!baseUrlFor(p)) return `${name} needs the ${p.label} project ID, and this server doesn't have it yet.`;
   }
   return undefined;
 }
@@ -123,9 +147,10 @@ export async function* remoteChatStream(body: Record<string, unknown>, signal: A
   const r = findRemote(String(body.model));
   if (!r) throw new Error(remoteProblem(String(body.model)) ?? `The model "${String(body.model)}" isn't available.`);
   const started = Date.now();
-  const res = await fetch(`${r.provider.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+  const key = keyFor(r.provider);
+  const res = await fetch(`${baseUrlFor(r.provider).replace(/\/+$/, "")}/chat/completions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${keyFor(r.provider)}` },
+    headers: { "Content-Type": "application/json", ...(r.provider.authHeader ? { [r.provider.authHeader]: key } : { Authorization: `Bearer ${key}` }) },
     body: JSON.stringify(toChatRequest(body, r.model)),
     signal,
   });

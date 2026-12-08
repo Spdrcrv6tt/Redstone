@@ -216,6 +216,8 @@ final class ModelInfoTests: XCTestCase {
         XCTAssertEqual(m.provider, "Amazon Bedrock")
         XCTAssertEqual(m.details, "Amazon Bedrock, 128K context, tools, images, reasoning")
         XCTAssertEqual(ModelNames.short(m), "GLM 5.4")
+        XCTAssertEqual(ModelNames.short(name: "gemini-3.8-flash:vertex"), "Gemini 3.8 Flash")
+        XCTAssertEqual(ModelNames.short(name: "gemini-3.5-flash-lite:vertex"), "Gemini 3.5 Flash Lite")
         let local = try JSONDecoder().decode(ModelInfo.self, from: Data(#"{"name":"qwen4:35b","parameterSize":"35B","quantization":"Q4_K_M","family":"qwen4","capabilities":["completion"],"contextLength":65536,"thinkLevels":[]}"#.utf8))
         XCTAssertNil(local.provider)
         XCTAssertEqual(local.details, "35B, Q4_K_M, 64K context")

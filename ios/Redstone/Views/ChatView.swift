@@ -472,6 +472,10 @@ enum ModelNames {
     /// "qwen4:35b-a3b-64k" -> "Qwen4"; used before the model list has loaded.
     static func short(name: String) -> String {
         let base = name.split(separator: ":").first.map(String.init) ?? name
+        // "gemini-3.8-flash-lite" -> "Gemini 3.8 Flash Lite"
+        if base.lowercased().hasPrefix("gemini-") {
+            return base.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        }
         return base.replacingOccurrences(of: "qwen", with: "Qwen").replacingOccurrences(of: "gemma", with: "Gemma")
             .replacingOccurrences(of: "llama", with: "Llama").replacingOccurrences(of: "deepseek", with: "DeepSeek")
             .replacingOccurrences(of: "glm-", with: "GLM ").replacingOccurrences(of: "glm", with: "GLM")
