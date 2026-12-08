@@ -2,6 +2,7 @@ import "server-only";
 import { spokenBaseVoice, spokenVoice, voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, missingModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
+import { remoteToolSteps } from "./providers";
 import { addSaved, formatRun, runPython } from "./runner";
 import * as store from "./store";
 import { StatusTracker } from "./thinking-status";
@@ -203,6 +204,10 @@ const SPOKEN_TOOL_NOTE = "(Live voice: tell them what matters from this in two o
 /** Sent once when a turn is about to end with nothing written for the user (see the tool loop). */
 const ANSWER_NOW =
   "[Note, not from the user: no more tools are available for this reply. Answer their last message now from what you already have, and say briefly what you couldn't check.]";
+/** Sent with the last step when the tool rounds run out. Seen with Gemini: six small probing runs, then a script for
+ * the user to run themselves. */
+const LAST_STEP =
+  "[Note, not from the user: that was the last tool round for this reply. Finish now from what you have. Don't hand them code to run themselves; if part of the job isn't done, say in a sentence what's left and offer to carry on.]";
 
 /**
  * Instructions the user gave earlier in this chat that hold for every reply ("call me Captain from now on", "keep
@@ -462,6 +467,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   if (!model) throw new Error(missingModel(req.model));
 
   const tools = toolsFor(req, model);
+  const maxToolSteps = remoteToolSteps(req.model) ?? config.maxToolSteps;
 
   const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
   let preSearch: Source[] | null = null;
@@ -528,7 +534,8 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   let rescued = false;
   for (let step = 0; ; step++) {
     const stepStart = Date.now();
-    const finalStep = step >= config.maxToolSteps;
+    const finalStep = step >= maxToolSteps;
+    if (finalStep && tools.length && !rescued && step > 0) messages.push({ role: "user", content: LAST_STEP });
     const body: Record<string, unknown> = {
       model: req.model,
       messages,
@@ -619,7 +626,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
         rescued = true;
         messages.push({ role: "user", content: ANSWER_NOW });
         debug.steps[debug.steps.length - 1].note = "nothing written; asked for the answer without tools";
-        step = Math.max(step, config.maxToolSteps - 1);
+        step = Math.max(step, maxToolSteps - 1);
         continue;
       }
       break;

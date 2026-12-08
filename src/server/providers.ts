@@ -156,6 +156,12 @@ export function remoteProblem(name: string): string | undefined {
   return undefined;
 }
 
+/** Tool rounds per reply for an online model: they answer fast, so more than a local model gets. */
+export function remoteToolSteps(name: string): number | undefined {
+  const r = findRemote(name);
+  return r ? (r.model.maxToolSteps ?? 12) : undefined;
+}
+
 export function localHelper(): string | undefined {
   return loadConfig().localHelper;
 }
