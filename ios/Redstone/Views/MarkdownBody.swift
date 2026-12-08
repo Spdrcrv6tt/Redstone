@@ -9,7 +9,7 @@ struct MarkdownBody: View {
     let streaming: Bool
 
     var body: some View {
-        let blocks = MarkdownBlocks.split(text)
+        let blocks = MarkdownBlocks.split(text).map(MarkdownBlocks.dropLocalImages).filter { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 BlockView(text: MarkdownBlocks.linkCitations(block, sources: sources), streaming: streaming && index == blocks.count - 1)
@@ -66,6 +66,18 @@ enum MarkdownBlocks {
         }
         if !current.isEmpty { blocks.append(current.joined(separator: "\n")) }
         return blocks.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private static let localImage = try! NSRegularExpression(pattern: #"!\[[^\]\n]*\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)[^)\n]*\)"#)
+
+    /// A reply sometimes embeds a file its script saved, like `![grate](grate.png)`: the picture is already shown
+    /// under the reply, and the bare name can't load, so the embed is dropped (as the web app does). Images with a
+    /// full address stay. Blocks with code in them are left alone.
+    static func dropLocalImages(_ block: String) -> String {
+        guard block.contains("!["), !block.contains("`"), !block.contains("~~~") else { return block }
+        let range = NSRange(block.startIndex..., in: block)
+        let out = localImage.stringByReplacingMatches(in: block, range: range, withTemplate: "")
+        return out == block ? block : out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// For text cut mid-stream: closes an unfinished `**bold**` or `` `code` `` in the last paragraph

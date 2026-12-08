@@ -62,7 +62,7 @@ def ring(n, dia, start=0.0):
 
 CASES = [
     dict(id="verify_dxf", group="dxf", attach=("drain-grate-11.5in.dxf", grate_dxf), prompt="Verify this DXF is fine. Show it to me",
-         picture=True, reply_has=[r"\b19\b"]),
+         picture=True, reply_has=[r"(?<!\d)19(?!\d)"]),
     dict(id="grate", group="part", picture=True,
          dxf=dict(size=(11.5, 11.5), holes=[((0, 0), 0.75)], rings=[(6, 3.0, 0.75), (12, 5.8, 0.75)], ring_offset=15),
          prompt="Make me a DXF of a drain grate: an 11.5 inch square plate with 0.25 inch corner radius and 19 holes, each 0.75 inch. "
@@ -278,8 +278,13 @@ def grade_row(row):
         fails.append("no picture saved")
     if ASCII_ART.search(row["reply"]):
         fails.append("drew with text characters")
-    if re.search(r"!\[[^\]]*\]\(", row["reply"]):
-        fails.append("linked a picture in the reply")
+    # An embed of a file the script saved (![grate](grate.png)) is harmless: both apps drop it, since the picture is
+    # already under the reply. Any other image link (a made-up or web address) fails.
+    saved = {f["name"] for f in row["files"]}
+    for target in re.findall(r"!\[[^\]]*\]\(([^)\s]*)", row["reply"]):
+        if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target) or target.rsplit("/", 1)[-1] not in saved:
+            fails.append("linked a picture in the reply")
+            break
     for pat in case.get("reply_has", []):
         if not re.search(pat, row["reply"], re.I):
             fails.append(f"reply lacks {pat}")

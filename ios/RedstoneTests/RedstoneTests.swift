@@ -73,6 +73,15 @@ final class MarkdownTests: XCTestCase {
         XCTAssertTrue(blocks[1].contains("let b = 2"))
     }
 
+    func testEmbedsOfSavedFilesAreDropped() {
+        XCTAssertEqual(MarkdownBlocks.dropLocalImages("![drain grate](drain-grate-11.5in.png)"), "")
+        XCTAssertEqual(MarkdownBlocks.dropLocalImages("Here it is: ![plot](out/plot.png) done"), "Here it is:  done")
+        XCTAssertEqual(MarkdownBlocks.dropLocalImages("![photo](https://example.com/a.png)"), "![photo](https://example.com/a.png)")
+        XCTAssertEqual(MarkdownBlocks.dropLocalImages("Use `![x](y.png)` in Markdown"), "Use `![x](y.png)` in Markdown")
+        let blocks = MarkdownBlocks.split("Checks out.\n\n![grate](grate.png)\n\nOne note.").map(MarkdownBlocks.dropLocalImages).filter { !$0.isEmpty }
+        XCTAssertEqual(blocks, ["Checks out.", "One note."])
+    }
+
     func testSplitKeepsIndentedContinuation() {
         let blocks = MarkdownBlocks.split("- item\n\n  more of the item\n\nNext")
         XCTAssertEqual(blocks.count, 2)

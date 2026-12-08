@@ -157,6 +157,10 @@ body {
 .md pre {
   margin: 0 0 0.85em;
 }
+/* A paragraph that held only an embed of a saved file (dropped by Markdown.tsx; the picture is under the reply). */
+.md p:empty {
+  display: none;
+}
 .md h1,
 .md h2,
 .md h3,
