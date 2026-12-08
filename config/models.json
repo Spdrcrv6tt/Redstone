@@ -1,7 +1,49 @@
 {
-  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
+  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
   "localHelper": "qwen4:35b-a3b-64k",
   "providers": [
+    {
+      "id": "openrouter",
+      "label": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "keyEnv": "REDSTONE_OPENROUTER_API_KEY",
+      "keyFile": "keys/openrouter.key",
+      "models": [
+        {
+          "name": "glm-5.4:openrouter",
+          "id": "z-ai/glm-5.4",
+          "family": "glm",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "thinkDefault": "medium",
+          "effort": {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "high",
+            "max": "high",
+            "on": "medium",
+            "off": "low"
+          },
+          "extraBody": {
+            "provider": {
+              "sort": "price"
+            }
+          }
+        }
+      ]
+    },
     {
       "id": "bedrock",
       "label": "Amazon Bedrock",
@@ -15,10 +57,27 @@
           "family": "glm",
           "contextLength": 131072,
           "maxOutput": 32768,
-          "capabilities": ["completion", "tools", "thinking", "vision"],
-          "thinkLevels": ["low", "high", "max"],
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "high",
+            "max"
+          ],
           "thinkDefault": "high",
-          "effort": { "low": "low", "medium": "high", "high": "high", "xhigh": "highest", "max": "highest", "on": "high", "off": "low" }
+          "effort": {
+            "low": "low",
+            "medium": "high",
+            "high": "high",
+            "xhigh": "highest",
+            "max": "highest",
+            "on": "high",
+            "off": "low"
+          }
         }
       ]
     }
