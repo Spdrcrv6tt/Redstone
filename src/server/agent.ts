@@ -169,7 +169,7 @@ const DRAWING_RULES = `Drawings, diagrams, charts and CAD files: make them with 
     d.check()                             # prints the size, thinnest material between holes and to the edge, and any PROBLEM
     d.save()                              # bracket.png and bracket.dxf
 - To check or show a DXF the user attached: import rsdraw; rsdraw.show_dxf("their-file.dxf") prints what's in it (units, size, holes and hole circles, problems) and saves a dimensioned PNG of it.
-- To make a part from a picture the user attached (a drawing, sketch or photo): read it by looking. Take the sizes, counts and layout printed or shown on it, and draw it with rsdraw in your first run. Don't measure the picture's pixels in Python. Where it doesn't show a size, choose a sensible one and say which you chose so they can correct it.
+- To make a part from a picture the user attached (a drawing, sketch or photo): take the sizes, counts and layout printed or shown on it. A size it doesn't print can be measured from the picture in one script (Pillow and numpy, with a printed size for scale); then draw it with rsdraw. If you can't tell a size, choose a sensible one and say which. Save only the finished drawing, no test or crop images.
 - Charts and plots: matplotlib, saved with plt.savefig("name.png", dpi=150, bbox_inches="tight"). Flowcharts and other box-and-arrow diagrams: graphviz (g = graphviz.Digraph(format="png"), then g.render("name", cleanup=True)). Anything else: matplotlib, or SVG written to name.svg (a PNG preview is made for it).
 - Print checks in the same script (sizes, spacing, overlaps, that every label fits) and read them before you answer. If one fails, fix the script and run it again under the same file name. Then say in a sentence or two what it shows and give the numbers that matter.`;
 
@@ -209,6 +209,10 @@ const ANSWER_NOW =
  * the user to run themselves. */
 const LAST_STEP =
   "[Note, not from the user: that was the last tool round for this reply. Finish now from what you have. Don't hand them code to run themselves; if part of the job isn't done, say in a sentence what's left and offer to carry on.]";
+/** Sent with three tool rounds left, on the longer budgets online models get: Gemini otherwise kept measuring a photo
+ * until the rounds ran out, with the drawing unmade. */
+const ROUNDS_LEFT =
+  "[Note, not from the user: three tool rounds are left for this reply. Use them to finish what they asked for (make and save the files), not to check more.]";
 
 /**
  * Instructions the user gave earlier in this chat that hold for every reply ("call me Captain from now on", "keep
@@ -537,6 +541,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
     const stepStart = Date.now();
     const finalStep = step >= maxToolSteps;
     if (finalStep && tools.length && !rescued && step > 0) messages.push({ role: "user", content: LAST_STEP });
+    if (step === maxToolSteps - 3 && maxToolSteps > 6 && tools.length && !rescued) messages.push({ role: "user", content: ROUNDS_LEFT });
     const body: Record<string, unknown> = {
       model: req.model,
       messages,
