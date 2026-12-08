@@ -213,6 +213,12 @@ const LAST_STEP =
  * until the rounds ran out, with the drawing unmade. */
 const ROUNDS_LEFT =
   "[Note, not from the user: three tool rounds are left for this reply. Use them to finish what they asked for (make and save the files), not to check more.]";
+/** One extra round, run_python only, when a drawing or file was asked for and the rounds ran out with nothing saved:
+ * Qwen4 and Gemini both spent every round measuring John's photo of a rusty grate, then offered to draw it. */
+const DRAW_NOW =
+  "[Note, not from the user: the tool rounds are used up and nothing is saved yet. This one extra run must make and save what they asked for (with rsdraw for a part), from your best reading so far. No more measuring.]";
+/** The user's message asks for a drawing or a file the sandbox makes. */
+const WANTS_FILE = /(dxf|dwg|svg|stl|cad|drawing|blueprint|diagram|schematic|chart|plot|graph|floor ?plan|flowchart)/i;
 
 /**
  * Instructions the user gave earlier in this chat that hold for every reply ("call me Captain from now on", "keep
@@ -461,8 +467,10 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   // The status line in place of "Thinking" ("Searching for FAR exam topics", "Checking the date math"): set when a
   // tool starts and when the thinking states a new step. See thinking-status.ts.
   const status = new StatusTracker();
+  let savedFiles = false; // any file a script saved this turn
   const emit: Emit = (ev) => {
     emitEvent(ev);
+    if (ev.t === "tool_end" && ev.run?.files?.length) savedFiles = true;
     if (ev.t === "tool_start") {
       const text = status.tool(ev.name, ev.label);
       if (text) emitEvent({ t: "status", text });
@@ -472,6 +480,7 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   if (!model) throw new Error(missingModel(req.model));
 
   const tools = toolsFor(req, model);
+  const online = remoteToolSteps(req.model) !== undefined;
   const maxToolSteps = remoteToolSteps(req.model) ?? config.maxToolSteps;
 
   const lastUser = [...req.messages].reverse().find((m) => m.role === "user");
@@ -537,9 +546,16 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
   // Mend words that slip into Chinese, unless the user writes Chinese, Japanese or Korean themselves.
   const slipCheck = !messages.some((m) => m.role === "user" && mayWantCjk(m.content ?? ""));
   let rescued = false;
+  let drewNow = false;
   for (let step = 0; ; step++) {
     const stepStart = Date.now();
-    const finalStep = step >= maxToolSteps;
+    const outOfSteps = step >= maxToolSteps;
+    const drawNow = outOfSteps && !drewNow && !rescued && !savedFiles && tools.includes("run_python") && WANTS_FILE.test(lastUser?.content ?? "");
+    if (drawNow) {
+      drewNow = true;
+      messages.push({ role: "user", content: DRAW_NOW });
+    }
+    const finalStep = outOfSteps && !drawNow;
     if (finalStep && tools.length && !rescued && step > 0) messages.push({ role: "user", content: LAST_STEP });
     if (step === maxToolSteps - 3 && maxToolSteps > 6 && tools.length && !rescued) messages.push({ role: "user", content: ROUNDS_LEFT });
     const body: Record<string, unknown> = {
@@ -548,7 +564,12 @@ export async function runChat(req: ChatRequest, emitEvent: Emit, signal: AbortSi
       keep_alive: config.keepAlive,
       options,
       ...(think !== undefined ? { think } : {}),
-      ...(tools.length && !finalStep ? { tools: toolDefs(tools) } : {}),
+      ...(drawNow
+        ? // Online models can be made to call it; Ollama has no such switch.
+          { tools: toolDefs(["run_python"]), ...(online ? { tool_choice: { type: "function", function: { name: "run_python" } } } : {}) }
+        : tools.length && !finalStep
+          ? { tools: toolDefs(tools) }
+          : {}),
     };
 
     let content = "";

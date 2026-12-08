@@ -140,6 +140,7 @@ export function toChatRequest(body: Record<string, unknown>, model: RemoteModel)
   if (typeof options.seed === "number") req.seed = options.seed;
   if (Array.isArray(options.stop) && options.stop.length) req.stop = options.stop;
   if (Array.isArray(body.tools) && body.tools.length) req.tools = body.tools;
+  if (req.tools && body.tool_choice) req.tool_choice = body.tool_choice;
   const effort = effortFor(model, body.think);
   if (effort && model.thinkingStyle === "google") req.extra_body = { google: { thinking_config: { include_thoughts: true, thinking_level: effort } } };
   else if (effort) req.reasoning_effort = effort;

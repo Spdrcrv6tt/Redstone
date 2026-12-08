@@ -91,3 +91,30 @@ export async function readyStoredImage(id: string, data: Buffer, name: string, m
   cache.set(id, ready.data);
   return ready.data;
 }
+
+/**
+ * The longest side of the copy a model sees. A 3072 px photo cost Qwen4 about 9,000 tokens to read on every tool
+ * round of a turn, and went to Gemini as 2 MB with every request; models see about this much detail anyway. The
+ * sandbox keeps the full picture for measuring.
+ */
+const MODEL_SIDE = 1568;
+const modelCache = new Map<string, Buffer>();
+
+/** A stored picture as the model gets it: a PNG or JPEG at most MODEL_SIDE px on its long side. */
+export async function modelImage(id: string, data: Buffer, name: string, mimeType: string): Promise<Buffer> {
+  const hit = modelCache.get(id);
+  if (hit) return hit;
+  let out = await readyStoredImage(id, data, name, mimeType);
+  try {
+    const { width = 0, height = 0 } = await sharp(out).metadata();
+    if (Math.max(width, height) > MODEL_SIDE) {
+      const shrink = sharp(out).resize({ width: MODEL_SIDE, height: MODEL_SIDE, fit: "inside" });
+      out = sniffImage(out) === "png" ? await shrink.png().toBuffer() : await shrink.jpeg({ quality: 85 }).toBuffer();
+    }
+  } catch (e) {
+    console.error(`[images] couldn't shrink ${name} for the model: ${(e as Error).message}`);
+  }
+  if (modelCache.size >= 24) modelCache.delete(modelCache.keys().next().value as string);
+  modelCache.set(id, out);
+  return out;
+}

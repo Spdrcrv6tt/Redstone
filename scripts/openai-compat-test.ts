@@ -88,6 +88,9 @@ test("an Ollama body becomes a streaming Chat Completions request", () => {
     reasoning_effort: "highest",
   });
   assert.equal(toChatRequest({ messages: [], options: { num_predict: 99999 } }, glm).max_tokens, 32768);
+  const forced = { type: "function", function: { name: "run_python" } };
+  assert.deepEqual(toChatRequest({ messages: [], tools: [{ type: "function", function: { name: "run_python" } }], tool_choice: forced }, glm).tool_choice, forced);
+  assert.equal(toChatRequest({ messages: [], tool_choice: forced }, glm).tool_choice, undefined);
 });
 
 test("a stream of reasoning, text and pieces of tool calls comes back in Ollama's shape", () => {
