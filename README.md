@@ -38,7 +38,10 @@ ignored), `REDSTONE_DATA_DIR` (default `D:\OLLAMA_HOST\redstone-data`), `COMFYUI
 ## Online models
 
 Besides the Ollama models, the model list can offer models from online services that speak the OpenAI Chat
-Completions API: GLM 5.4 on Amazon Bedrock (`glm-5.4:bedrock`), and OpenRouter or others the same way.
+Completions API: Gemini on Google Cloud's Vertex AI (`gemini-3.8-flash:vertex`, `gemini-3.5-flash-lite:vertex`), GLM
+5.4 on OpenRouter or Amazon Bedrock, and others the same way. Vertex AI signs in with a service-account key (the JSON
+key file Google gives, saved as `keysertex-sa.json`; its account needs only the Vertex AI User role), which also
+names the project; it bills the Cloud project.
 `config/models.json` lists each provider (address, models, think levels and how they map to the service's
 `reasoning_effort`) and is read live. Keys never go in it: `deploy\set-provider-key.ps1` asks for one with hidden
 typing and saves it to `keys\<provider>.key` in the data folder, readable only by John, SYSTEM and Administrators
