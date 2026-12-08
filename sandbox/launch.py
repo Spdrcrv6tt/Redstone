@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 WORK = "/tmp/work"
 # The script's own time; the run script's outer limit is two seconds longer, for collecting files.
@@ -160,6 +161,7 @@ def run_bundle(boundary, job):
             notes.append(f"(couldn't copy {name} into the sandbox: {e.strerror})")
     env = dict(os.environ)
     seed_caches(env)
+    started = time.monotonic()
     child = subprocess.Popen(
         [sys.executable, "-I", "-"], cwd=WORK, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True
     )
@@ -186,6 +188,9 @@ def run_bundle(boundary, job):
     for r in readers:
         r.join(timeout=2)
     code = child.returncode
+    # The CPU-time limit (prlimit, 10 s) can end the script just before the wall clock does: a timeout too.
+    if code in (-signal.SIGKILL, -signal.SIGXCPU) and time.monotonic() - started >= CHILD_SECONDS - 1:
+        timed_out = True
     exit_code = 128 - code if code < 0 else code
     files, skipped = collect(inputs)
     if skipped:
