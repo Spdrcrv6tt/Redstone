@@ -2,7 +2,7 @@ import "server-only";
 import { spokenBaseVoice, spokenVoice, voice } from "./voice";
 import { config } from "./config";
 import { chatStream, getModel, type OllamaMessage, type OllamaToolCall } from "./ollama";
-import { formatRun, runPython } from "./runner";
+import { addSaved, formatRun, runPython } from "./runner";
 import * as store from "./store";
 import { StatusTracker } from "./thinking-status";
 import { inCode, mayWantCjk, mendSlips, SlipGuard, slipNote } from "./slips";
@@ -70,7 +70,7 @@ const TOOL_DEFS = {
     function: {
       name: "run_python",
       description:
-        "Run a Python 3 script in an isolated sandbox. Use it to check anything where one slip would change the answer (arithmetic past a single step, counting, probability and combinatorics, dates, small logic puzzles, what a piece of code prints), and to make every drawing, diagram, chart or CAD file. No internet, 10-second limit, and every call starts fresh, so put everything in one script. What it prints comes back to you, so print every value you need. Files it saves in its working folder go to the user: PNG and JPG pictures show under your reply, other files (DXF, SVG, CSV, STL) are offered as downloads. Files the user attached in this chat are in that folder under their names. Standard library plus numpy, sympy, matplotlib, shapely, ezdxf, graphviz, Pillow and rsdraw (exact part drawings: a dimensioned PNG plus a DXF).",
+        "Run a Python 3 script in an isolated sandbox. Use it to check anything where one slip would change the answer (arithmetic past a single step, counting, probability and combinatorics, dates, small logic puzzles, what a piece of code prints), and to make every drawing, diagram, chart or CAD file. No internet, 10-second limit, and every call starts fresh, so put everything in one script. What it prints comes back to you, so print every value you need. Files it saves in its working folder go to the user: PNG and JPG pictures show under your reply, other files (DXF, SVG, CSV, STL) are offered as downloads. Files the user attached in this chat, and files earlier scripts saved, are in that folder under their names. Standard library plus numpy, sympy, matplotlib, shapely, ezdxf, graphviz, Pillow and rsdraw (exact part drawings: a dimensioned PNG plus a DXF).",
       parameters: {
         type: "object",
         properties: {
@@ -745,6 +745,8 @@ async function runTool(
         emit({ t: "tool_end", id, ok: false, error: message });
         return `Error: ${message}`;
       }
+      // The next script this turn can open what this one saved.
+      if (files && run.files?.length) addSaved(files, run.files);
       // A script that fails still ran: the exit code and timeout show as a badge, not as a failed tool.
       emit({ t: "tool_end", id, ok: true, run });
       return formatRun(run);

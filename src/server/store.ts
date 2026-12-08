@@ -212,8 +212,10 @@ export function attachmentPath(id: string): string {
 
 /** kind "file": a file a run_python script saved (RunFile), served only as a download. Never on a user message. */
 export async function saveAttachment(a: Omit<Attachment, "kind"> & { kind: Attachment["kind"] | "file" }, data: Buffer, conversationId?: string): Promise<void> {
+  // db() first: opening it makes the attachments folder (an upload can be a fresh server's first request).
+  const conn = db();
   await writeFile(attachmentPath(a.id), data);
-  db()
+  conn
     .prepare(`INSERT OR REPLACE INTO attachments (id, conversation_id, name, mime, size, kind, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(a.id, conversationId ?? null, a.name, a.mimeType, a.size, a.kind, a.path ?? null, Date.now());
 }

@@ -48,15 +48,31 @@ function folderName(name: string, taken: Set<string>): string {
   return out;
 }
 
-/** The files the user attached in this chat, oldest first, under the names a script opens them by. */
+/**
+ * The chat's files, oldest first, under the names a script opens them by: what the user attached, and what earlier
+ * scripts saved. As in a real folder, a file a script saves replaces an earlier one of the same name.
+ */
 export function chatFiles(history: Message[]): SandboxFile[] {
   const taken = new Set<string>();
   const out: SandboxFile[] = [];
   for (const m of history) {
-    if (m.role !== "user") continue;
-    for (const a of m.attachments ?? []) if (a.size <= MAX_IN_FILE) out.push({ id: a.id, name: folderName(a.name, taken), size: a.size });
+    if (m.role === "user") {
+      for (const a of m.attachments ?? []) if (a.size <= MAX_IN_FILE) out.push({ id: a.id, name: folderName(a.name, taken), size: a.size });
+    } else {
+      for (const t of m.tools ?? []) if (t.run?.files?.length) addSaved(out, t.run.files, taken);
+    }
   }
   return out;
+}
+
+/** Files a script just saved, added to the chat's files (in place) so the next script can open them. */
+export function addSaved(files: SandboxFile[], saved: RunFile[], taken?: Set<string>): void {
+  for (const f of saved) {
+    const at = files.findIndex((x) => x.name === f.name);
+    if (at >= 0) files.splice(at, 1);
+    taken?.add(f.name);
+    if (f.size <= MAX_IN_FILE) files.push({ id: f.id, name: f.name, size: f.size });
+  }
 }
 
 /**

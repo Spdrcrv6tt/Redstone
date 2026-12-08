@@ -364,7 +364,7 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--base", required=True)
-    r.add_argument("--user", default="guestuser")
+    r.add_argument("--user", default="eval")
     r.add_argument("--password-file", required=True)
     r.add_argument("--runs", type=int, default=1)
     r.add_argument("--think", default="high")
