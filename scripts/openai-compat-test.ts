@@ -121,6 +121,7 @@ test("errors in the stream and in the response body read as plain messages", () 
   assert.equal(providerError('{"message":"You don\'t have access to the model with the specified model ID."}', 403), "You don't have access to the model with the specified model ID.");
   assert.equal(providerError('{"error":{"message":"bad key"}}', 401), "bad key");
   assert.equal(providerError("", 502), "The model service answered 502.");
+  assert.equal(providerError('[{"error":{"code":403,"message":"Access requires an eligible paid billing account.","status":"PERMISSION_DENIED"}}]', 403), "Access requires an eligible paid billing account.");
 });
 
 test("Gemini's think level goes in thinking_config, and its marked reasoning reads as thinking", () => {

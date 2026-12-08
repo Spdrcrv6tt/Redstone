@@ -158,6 +158,8 @@ export function sseData(lines: string[]): string[] {
 
 function errorText(e: unknown): string {
   if (typeof e === "string") return e;
+  // Google's Vertex AI sends its error inside a list.
+  if (Array.isArray(e) && e.length) return errorText(e[0]);
   if (e && typeof e === "object") {
     const o = e as { message?: unknown; error?: unknown; Message?: unknown };
     if (typeof o.message === "string") return o.message;
