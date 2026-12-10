@@ -9,6 +9,8 @@ struct RedstoneApp: App {
             RootView()
                 .environment(session)
                 .tint(.redstone)
+                // Screenshot runs only: the simulator on CI ignores XCUIDevice's appearance switch.
+                .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-demo-dark") ? .dark : nil)
                 .onOpenURL { url in session.handle(url) }
         }
     }

@@ -315,6 +315,36 @@ final class AttachAndSwipeTests: XCTestCase {
         sleep(1)
     }
 
+    /// The new chat, the composer open and a reply, in dark (the way John uses it), launched dark: the CI simulator
+    /// ignores XCUIDevice's appearance switch.
+    func testDarkLook() {
+        app.terminate()
+        app.launchArguments = ["-demo", "-demo-dark"]
+        app.launch()
+        XCTAssertTrue(app.textFields["Message"].waitForExistence(timeout: 10))
+        sleep(2)
+        snap("K1-dark-home")
+        app.textFields["Message"].tap()
+        sleep(1)
+        snap("K2-dark-composer-open")
+        app.textFields["Message"].typeText("How do I time a function?")
+        sleep(1)
+        snap("K3-dark-typing")
+        app.buttons["Send"].tap()
+        sleep(5)
+        snap("K4-dark-reply")
+        if app.buttons["tab.code"].exists || app.buttons["toolbar.newChat"].waitForExistence(timeout: 3) {
+            app.buttons["toolbar.newChat"].tap()
+            sleep(1)
+            let code = app.buttons["tab.code"]
+            if code.waitForExistence(timeout: 3) {
+                code.tap()
+                sleep(2)
+                snap("K5-dark-code-home")
+            }
+        }
+    }
+
     func testAddMenuOpensPickers() {
         XCTAssertTrue(app.textFields["Message"].waitForExistence(timeout: 10))
         sleep(1)
