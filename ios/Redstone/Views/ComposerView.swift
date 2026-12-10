@@ -248,9 +248,9 @@ struct ComposerView: View {
         return Button(action: primaryAction) {
             Image(systemName: action.symbol)
                 .font(.system(size: send ? 17 : 16, weight: .bold))
-                .foregroundStyle(send ? AnyShapeStyle(.white) : AnyShapeStyle(Look.canvas))
+                .foregroundStyle(send ? Color.white : Look.onVoice)
                 .frame(width: Self.control, height: Self.control)
-                .background(send ? AnyShapeStyle(Look.ember) : AnyShapeStyle(.primary), in: Circle())
+                .background(send ? Look.ember : Look.voice, in: Circle())
                 .contentTransition(.symbolEffect(.replace))
                 .contentShape(Circle())
         }

@@ -13,6 +13,10 @@ enum Look {
     static let canvas = Color(light: 0xF7F7F5, dark: 0x191919)
     /// The round controls inside the composer (+, the model, the mic).
     static let control = Color(light: 0xE9E9E5, dark: 0x2D2D2D)
+    /// The voice button at rest and its glyph: the page's strongest contrast. Fixed colors, since the hierarchical
+    /// .primary turns vibrant (a washed-out gray) inside glass.
+    static let voice = Color(light: 0x1F1E1D, dark: 0xEFEFEF)
+    static let onVoice = Color(light: 0xF7F7F5, dark: 0x1E1E1E)
     /// The picked tab's pill.
     static let tabPill = Color(light: 0xE2E2DD, dark: 0x3B3B3B)
     /// The greeting on a new chat: quieter than the reply text.

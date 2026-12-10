@@ -26,7 +26,14 @@ final class ScreenshotTests: XCTestCase {
         let menu = app.buttons["Chats"]
         if menu.waitForExistence(timeout: 5) { menu.tap() }
         let row = app.buttons[title]
-        if row.waitForExistence(timeout: 5) { row.tap() }
+        if row.waitForExistence(timeout: 5) {
+            // A row near the bottom can sit under the floating search field, which would take the tap.
+            if row.frame.maxY > app.frame.height - 200 {
+                app.swipeUp(velocity: .slow)
+                sleep(1)
+            }
+            row.tap()
+        }
         sleep(1)
     }
 
