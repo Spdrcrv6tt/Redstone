@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// A new chat: the mark and a greeting in the flame gradient, set left like a page's first line.
-/// Quick starts and the composer sit below it in the floating bar.
+/// A new chat: the mark and a quiet serif greeting, centered in the room above the composer.
 struct HomeView: View {
     let chat: ChatStore
     @Environment(SettingsStore.self) private var settings
@@ -13,21 +12,18 @@ struct HomeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: 22) {
             RedstoneMark()
-                .frame(width: 30, height: 30)
-                .padding(.bottom, 14)
-            Text(firstName.map { "Hi \($0)" } ?? "Hi there")
-                .foregroundStyle(Look.flame)
-            Text("What should we work on?")
-                .foregroundStyle(.tertiary)
+                .frame(width: 38, height: 38)
+            Text(Greeting.now(firstName: firstName))
+                .font(.system(size: 31, weight: .regular, design: .serif))
+                .foregroundStyle(Look.greeting)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.8)
         }
-        .font(.largeTitle.weight(.semibold))
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: 560, alignment: .leading)
         .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .offset(y: appeared ? -36 : -24)
+        .offset(y: appeared ? 0 : 10)
         .opacity(appeared ? 1 : 0)
         .onAppear { withAnimation(.smooth(duration: 0.6)) { appeared = true } }
         .accessibilityElement(children: .combine)

@@ -68,10 +68,12 @@ struct MainView: View {
 
     /// The chat, or Redstone Code when it's picked in the drawer.
     @ViewBuilder private func detail(showsMenuButton: Bool, openDrawer: @escaping () -> Void) -> some View {
+        // On iPhone, a new chat or session has Chat and Code tabs under the composer (the iPad's sidebar has both).
+        let tabs = showsMenuButton && code != nil ? $section : nil
         if section == .code, let code {
-            CodeRoot(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
+            CodeRoot(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer, section: tabs)
         } else {
-            ChatScreen(chat: chat, composer: composer, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
+            ChatScreen(chat: chat, composer: composer, showsMenuButton: showsMenuButton, openDrawer: openDrawer, section: tabs)
         }
     }
 

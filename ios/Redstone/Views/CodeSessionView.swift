@@ -7,6 +7,8 @@ struct CodeSessionView: View {
     @Bindable var code: CodeStore
     var showsMenuButton = false
     var openDrawer: () -> Void = {}
+    /// Chat and Code tabs under the composer of a new session (iPhone).
+    var section: Binding<AppSection>?
     @Environment(SettingsStore.self) private var settings
     @State private var draft = ""
     @State private var barHeight: CGFloat = 0
@@ -22,10 +24,11 @@ struct CodeSessionView: View {
     var body: some View {
         ZStack {
             Look.canvas.ignoresSafeArea()
-            EmberGlow(intensity: isHome ? 0.7 : 0.55)
+            // The glow only while the agent works; a new session is the plain page.
+            EmberGlow(intensity: 0.55)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .ignoresSafeArea()
-                .opacity(isHome || code.running || code.starting != nil ? 1 : 0)
+                .opacity(code.running || code.starting != nil ? 1 : 0)
                 .animation(.smooth(duration: 0.8), value: code.running)
             if isHome {
                 CodeHomeView(code: code)
@@ -265,6 +268,9 @@ struct CodeSessionView: View {
                 if code.openId == nil { Task { await code.start(text) } } else { Task { await code.send(text) } }
             } stop: {
                 code.stop()
+            }
+            if isHome, let section {
+                SectionTabs(section: section)
             }
         }
         .frame(maxWidth: 760)

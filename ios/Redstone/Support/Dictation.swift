@@ -271,6 +271,9 @@ final class Dictation {
 /// The mic button's face: a mic, filled and pulsing in ember while recording, and a spinner while the text is tidied.
 struct DictationIcon: View {
     let dictation: Dictation
+    var side: CGFloat = 40
+    /// Full-strength glyph (in the composer's round button) rather than the quieter secondary.
+    var prominent = false
 
     var body: some View {
         Group {
@@ -279,11 +282,11 @@ struct DictationIcon: View {
             } else {
                 Image(systemName: dictation.isRecording ? "mic.fill" : "mic")
                     .font(.system(size: 18))
-                    .foregroundStyle(dictation.isRecording ? Look.ember : .secondary)
+                    .foregroundStyle(dictation.isRecording ? AnyShapeStyle(Look.ember) : prominent ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .symbolEffect(.pulse, isActive: dictation.isRecording)
             }
         }
-        .frame(width: 40, height: 40)
+        .frame(width: side, height: side)
         .contentShape(Circle())
     }
 }

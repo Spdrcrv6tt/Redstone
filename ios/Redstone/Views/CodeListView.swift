@@ -6,10 +6,11 @@ struct CodeRoot: View {
     @Bindable var code: CodeStore
     let showsMenuButton: Bool
     var openDrawer: () -> Void
+    var section: Binding<AppSection>?
 
     var body: some View {
         NavigationStack {
-            CodeSessionView(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer)
+            CodeSessionView(code: code, showsMenuButton: showsMenuButton, openDrawer: openDrawer, section: section)
         }
         // Controls stay neutral; the ember accent is kept for send and sign-in.
         .tint(Color.primary)
@@ -32,40 +33,37 @@ struct CodeHomeView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: "terminal")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(Look.flame)
-                .frame(width: 30, height: 30)
-                .padding(.bottom, 14)
-            Group {
+        VStack(spacing: 22) {
+            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(Look.ember)
+                .frame(width: 38, height: 38)
+            VStack(spacing: 10) {
                 if code.needsSignIn {
                     Text("Sign in to use Code")
-                        .foregroundStyle(Look.flame)
+                        .font(.system(size: 31, weight: .regular, design: .serif))
+                        .foregroundStyle(Look.greeting)
                     Text("It works on your PC with full access, so it asks for a second sign-in.")
-                        .font(.title3)
+                        .font(.body)
                         .foregroundStyle(.secondary)
-                        .padding(.top, 6)
                 } else {
-                    Text(firstName.map { "Hi \($0)" } ?? "Hi there")
-                        .foregroundStyle(Look.flame)
-                    Text("What should I work on?")
-                        .foregroundStyle(.tertiary)
+                    Text(Greeting.now(firstName: firstName))
+                        .font(.system(size: 31, weight: .regular, design: .serif))
+                        .foregroundStyle(Look.greeting)
+                        .minimumScaleFactor(0.8)
                     if let host = code.host, !host.online {
                         Text("Redstone Code isn't running on the PC right now.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .padding(.top, 10)
                     }
                 }
             }
         }
-        .font(.largeTitle.weight(.semibold))
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: 560, alignment: .leading)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 560)
         .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .offset(y: appeared ? -36 : -24)
+        .offset(y: appeared ? 0 : 10)
         .opacity(appeared ? 1 : 0)
         .onAppear { withAnimation(.smooth(duration: 0.6)) { appeared = true } }
         .accessibilityElement(children: .combine)

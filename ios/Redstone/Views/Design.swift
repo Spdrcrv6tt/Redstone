@@ -9,8 +9,16 @@ import SwiftUI
 /// - Glass sits on content, never on other glass. Things that change shape together share one
 ///   `GlassEffectContainer` and `glassEffectID`s, so they morph instead of cutting.
 enum Look {
-    /// A soft gray page rather than pure black or white (dark matches the Claude app's #151515).
-    static let canvas = Color(light: 0xF7F7F5, dark: 0x151515)
+    /// A soft gray page rather than pure black or white (dark matches the Claude app's #191919).
+    static let canvas = Color(light: 0xF7F7F5, dark: 0x191919)
+    /// The round controls inside the composer (+, the model, the mic).
+    static let control = Color(light: 0xE9E9E5, dark: 0x2D2D2D)
+    /// The picked tab's pill.
+    static let tabPill = Color(light: 0xE2E2DD, dark: 0x3B3B3B)
+    /// The greeting on a new chat: quieter than the reply text.
+    static let greeting = Color(light: 0x3B3A36, dark: 0xC2C2C2)
+    /// Secondary words in a control (the reasoning level beside the model's name).
+    static let muted = Color(light: 0x8C8B86, dark: 0x959595)
     static let bubble = Color(light: 0xEAEAE6, dark: 0x2C2D2A)
     static let card = Color(light: 0xEFEFEC, dark: 0x1E1E1D)
     static let hairline = Color(light: 0xDEDED9, dark: 0x2E2E2C)
@@ -171,6 +179,85 @@ struct ErrorBanner: View {
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 14)
+    }
+}
+
+/// The menu glyph in the round top-left button: two lines, the lower one shorter.
+struct MenuGlyph: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Capsule().frame(width: 19, height: 2)
+            Capsule().frame(width: 12, height: 2)
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The greeting on a new chat or Code session: "Good morning", "Good afternoon" or "Good evening", with the first name.
+enum Greeting {
+    static func text(hour: Int, firstName: String?) -> String {
+        let part = hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
+        guard let name = firstName?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return part }
+        return "\(part), \(name)"
+    }
+
+    static func now(firstName: String?) -> String {
+        text(hour: Calendar.current.component(.hour, from: .now), firstName: firstName)
+    }
+}
+
+/// Whether the keyboard is up, for things that only show while it's down (the tabs on a new chat).
+@Observable @MainActor
+final class KeyboardState {
+    static let shared = KeyboardState()
+    private(set) var visible = false
+
+    private init() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { KeyboardState.shared.visible = true }
+        }
+        center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { KeyboardState.shared.visible = false }
+        }
+    }
+}
+
+/// Chat and Code as tabs under the composer on a new chat or session, the picked one in a soft pill. Hidden while
+/// typing. On iPad the sidebar switches between them instead.
+struct SectionTabs: View {
+    @Binding var section: AppSection
+
+    var body: some View {
+        if !KeyboardState.shared.visible {
+            HStack(spacing: 0) {
+                tab(.chats, "Chat", "bubble.left.and.bubble.right.fill", id: "tab.chat")
+                tab(.code, "Code", "chevron.left.forwardslash.chevron.right", id: "tab.code")
+            }
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 24)
+            .transition(.opacity)
+        }
+    }
+
+    private func tab(_ value: AppSection, _ title: String, _ icon: String, id: String) -> some View {
+        let picked = section == value
+        return Button {
+            withAnimation(.smooth(duration: 0.3)) { section = value }
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(picked ? AnyShapeStyle(.primary) : AnyShapeStyle(Look.muted.opacity(0.8)))
+                .frame(width: 68, height: 44)
+                .background { if picked { Capsule().fill(Look.tabPill) } }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 }
 

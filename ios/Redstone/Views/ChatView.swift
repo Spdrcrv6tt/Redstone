@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// The conversation screen: glass top bar (chats, model, new chat), the thread or the home greeting,
-/// and the floating composer with the content scrolling under it.
+/// The conversation screen: round glass buttons at the top (chats; new chat and options in a chat), the thread or
+/// the home greeting, and the floating composer (with the model in it) with the content scrolling under it.
 struct ChatScreen: View {
     @Bindable var chat: ChatStore
     @Bindable var composer: ComposerModel
     let showsMenuButton: Bool
     var openDrawer: () -> Void
+    /// Chat and Code tabs under the composer of a new chat (iPhone, when Code is set up).
+    var section: Binding<AppSection>? = nil
     @Environment(Session.self) private var session
     @Environment(SettingsStore.self) private var settings
     @State private var liveMode = false
@@ -28,14 +30,9 @@ struct ChatScreen: View {
     @State private var barHeight: CGFloat = 0
 
     private var isHome: Bool { chat.messages.isEmpty && !chat.liveActive && !chat.loadingConversation }
-    private var composerIsBlank: Bool { composer.text.isEmpty && composer.mode == .chat && composer.attachments.isEmpty }
 
-    /// The ember glow: always on a new chat, otherwise only while a reply is being written or Live is open.
-    private var glow: Double {
-        if liveMode { return 1 }
-        if isHome { return composerIsBlank ? 0.7 : 1 }
-        return chat.liveActive ? 0.55 : 0
-    }
+    /// The ember glow, only while Live is open: chats are the plain page.
+    private var glow: Double { liveMode ? 1 : 0 }
 
     var body: some View {
         NavigationStack {
@@ -94,26 +91,9 @@ struct ChatScreen: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if showsMenuButton {
             ToolbarItem(placement: .topBarLeading) {
-                Button(action: openDrawer) { Image(systemName: "line.3.horizontal") }
+                Button(action: openDrawer) { MenuGlyph() }
                     .accessibilityLabel("Chats")
             }
-            ToolbarSpacer(.fixed, placement: .topBarLeading)
-        }
-        ToolbarItem(placement: .topBarLeading) {
-            Menu {
-                ModelMenuItems(chat: chat)
-            } label: {
-                HStack(spacing: 5) {
-                    Text(chat.currentModel.map(ModelNames.short) ?? ModelNames.short(name: chat.currentModelName))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 6)
-            }
-            .accessibilityLabel("Model: \(chat.currentModelName)")
         }
         if !isHome {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -155,13 +135,12 @@ struct ChatScreen: View {
                 ErrorBanner(text: error) { withAnimation(.smooth) { chat.error = nil } }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if isHome && !liveMode && composerIsBlank {
-                SuggestionRow(composer: composer) { withAnimation(Look.morph) { liveMode = true } }
-                    .transition(.opacity.combined(with: .offset(y: 12)))
-            }
             ComposerView(chat: chat, composer: composer, liveMode: $liveMode)
+            if isHome, !liveMode, let section {
+                SectionTabs(section: section)
+            }
         }
-        .animation(Look.morph, value: isHome && !liveMode && composerIsBlank)
+        .animation(Look.morph, value: isHome && !liveMode)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             barHeight = frame.height
             barTop = frame.minY

@@ -222,4 +222,11 @@ final class ModelInfoTests: XCTestCase {
         XCTAssertNil(local.provider)
         XCTAssertEqual(local.details, "35B, Q4_K_M, 64K context")
     }
+
+    func testGreetingFollowsTheTimeOfDay() {
+        XCTAssertEqual(Greeting.text(hour: 9, firstName: "John"), "Good morning, John")
+        XCTAssertEqual(Greeting.text(hour: 12, firstName: "John"), "Good afternoon, John")
+        XCTAssertEqual(Greeting.text(hour: 18, firstName: nil), "Good evening")
+        XCTAssertEqual(Greeting.text(hour: 2, firstName: " "), "Good evening")
+    }
 }

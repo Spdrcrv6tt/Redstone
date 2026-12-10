@@ -45,7 +45,8 @@ final class ScreenshotTests: XCTestCase {
             sleep(1)
         }
 
-        // A quick start turns the composer into image mode.
+        // "Create an image" in the + menu turns the composer into image mode.
+        if add.waitForExistence(timeout: 5) { add.tap() }
         let imageChip = app.buttons["Create an image"]
         if imageChip.waitForExistence(timeout: 5) {
             imageChip.tap()
@@ -106,7 +107,10 @@ final class ScreenshotTests: XCTestCase {
         openChat("Lighthouse at dusk")
         snap("11-image")
 
-        // Model menu.
+        // Model menu: the model is in the composer, which opens into its card when the field is tapped.
+        if app.textFields["Message"].waitForExistence(timeout: 5) { app.textFields["Message"].tap() }
+        sleep(1)
+        snap("11b-composer-open")
         let model = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Model:'")).firstMatch
         if model.waitForExistence(timeout: 5) {
             model.tap()
