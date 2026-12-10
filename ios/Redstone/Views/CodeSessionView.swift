@@ -61,7 +61,7 @@ struct CodeSessionView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if showsMenuButton {
             ToolbarItem(placement: .topBarLeading) {
-                Button(action: openDrawer) { Image(systemName: "line.3.horizontal") }
+                Button(action: openDrawer) { MenuGlyph() }
                     .accessibilityLabel("Chats")
             }
             ToolbarSpacer(.fixed, placement: .topBarLeading)

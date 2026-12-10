@@ -193,6 +193,8 @@ struct MenuGlyph: View {
             Capsule().frame(width: 19, height: 2)
             Capsule().frame(width: 12, height: 2)
         }
+        // A fixed color: a hierarchical style turns vibrant (dim gray) on the glass button.
+        .foregroundStyle(Look.prose)
         .frame(width: 22, height: 22)
         .accessibilityHidden(true)
     }
