@@ -1,6 +1,7 @@
 // Checks for src/server/openai-compat.ts (Redstone's requests to OpenAI-style providers and their streams back).
 // Run: node --test scripts/openai-compat-test.ts
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { effortFor, providerError, sseData, StreamTranslator, toChatRequest, toOpenAIMessages, type RemoteModel } from "../src/server/openai-compat.ts";
 
@@ -145,4 +146,25 @@ test("a Gemini thought signature on a call goes back with it", () => {
   assert.deepEqual(end.message?.tool_calls, [{ function: { name: "web_search", arguments: { query: "x" } }, extra_content: sig }]);
   const out = toOpenAIMessages([{ role: "assistant", content: "", tool_calls: end.message!.tool_calls }, { role: "tool", tool_name: "web_search", content: "r" }]);
   assert.deepEqual(out[0].tool_calls, [{ id: "call_1", type: "function", function: { name: "web_search", arguments: '{"query":"x"}' }, extra_content: sig }]);
+});
+
+test("every online model in config/models.json is complete, and Venice's requests leave out its own system prompt", () => {
+  const file = new URL("../config/models.json", import.meta.url);
+  const { providers } = JSON.parse(readFileSync(file, "utf8")) as { providers: { id: string; label: string; baseUrl: string; keyFile?: string; models: RemoteModel[] }[] };
+  const names = providers.flatMap((p) => p.models.map((m) => m.name));
+  assert.equal(new Set(names).size, names.length, "two models share a name");
+  for (const p of providers) {
+    assert.ok(p.label && p.baseUrl.startsWith("https://") && p.keyFile, p.id);
+    for (const m of p.models) {
+      assert.ok(m.name.endsWith(`:${p.id}`) && m.id && m.contextLength && m.maxOutput, m.name);
+      // Every level the menu offers, and thinking on or off, has to come out as something the provider was given.
+      for (const l of m.thinkLevels ?? []) if (typeof l === "string") assert.ok(m.effort?.[l], `${m.name} ${l}`);
+    }
+  }
+  const venice = providers.find((p) => p.id === "venice")!;
+  for (const m of venice.models) {
+    const req = toChatRequest({ messages: [{ role: "user", content: "Hi" }], think: m.thinkDefault ?? undefined }, m);
+    assert.deepEqual(req.venice_parameters, { include_venice_system_prompt: false });
+    assert.equal("reasoning_effort" in req, Boolean(m.effort), m.name);
+  }
 });

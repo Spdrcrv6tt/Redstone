@@ -1,5 +1,5 @@
 {
-  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Gemini runs on Google Cloud's Vertex AI, paid from the project's Cloud billing (its credit first); it signs in with a service-account key (auth google-service-account; the key file holds the JSON key and names the project that fills {project}). School and company Google accounts may forbid API keys for Vertex AI; a service account works. OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
+  "_about": "Models from online services, offered beside the Ollama models (src/server/providers.ts). Gemini runs on Google Cloud's Vertex AI, paid from the project's Cloud billing (its credit first); it signs in with a service-account key (auth google-service-account; the key file holds the JSON key and names the project that fills {project}). School and company Google accounts may forbid API keys for Vertex AI; a service account works. OpenRouter's GLM 5.4 goes to the cheapest host that is up (provider.sort = price); Bedrock's GLM 5.4 is limited to eligible AWS accounts. Venice lists only models it runs with no data retention (\"private\" in its catalog), and its own system prompt is turned off so Redstone's is the only one. Each provider speaks the OpenAI Chat Completions API. Its key is never in this file: it comes from the environment variable named in keyEnv, or from keyFile in the Redstone data folder (deploy/set-provider-key.ps1 writes it). A provider without a key is left out of the model list. Read live: edits take effect on the next request.",
   "localHelper": "qwen4:35b-a3b-64k",
   "providers": [
     {
@@ -95,6 +95,184 @@
             "off": "low"
           },
           "thinkingStyle": "google"
+        }
+      ]
+    },
+    {
+      "id": "venice",
+      "label": "Venice",
+      "baseUrl": "https://api.venice.ai/api/v1",
+      "keyEnv": "REDSTONE_VENICE_API_KEY",
+      "keyFile": "keys/venice.key",
+      "models": [
+        {
+          "name": "glm-5.4:venice",
+          "id": "z-ai-glm-5-4",
+          "family": "glm",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "high",
+            "max"
+          ],
+          "thinkDefault": "high",
+          "effort": {
+            "low": "low",
+            "medium": "high",
+            "high": "high",
+            "xhigh": "max",
+            "max": "max",
+            "on": "high",
+            "off": "low"
+          },
+          "extraBody": {
+            "venice_parameters": {
+              "include_venice_system_prompt": false
+            }
+          }
+        },
+        {
+          "name": "kimi-k3.1-pro:venice",
+          "id": "kimi-k3-1-pro",
+          "family": "kimi",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "high",
+            "max"
+          ],
+          "thinkDefault": "high",
+          "effort": {
+            "low": "low",
+            "medium": "high",
+            "high": "high",
+            "xhigh": "max",
+            "max": "max",
+            "on": "high",
+            "off": "none"
+          },
+          "extraBody": {
+            "venice_parameters": {
+              "include_venice_system_prompt": false
+            }
+          }
+        },
+        {
+          "name": "grok-4.7:venice",
+          "id": "grok-4-7",
+          "family": "grok",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "thinkDefault": "high",
+          "effort": {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "xhigh",
+            "on": "high",
+            "off": "low"
+          },
+          "extraBody": {
+            "venice_parameters": {
+              "include_venice_system_prompt": false
+            }
+          }
+        },
+        {
+          "name": "qwen-4-max:venice",
+          "id": "qwen-4-max",
+          "family": "qwen",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "thinkLevels": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "thinkDefault": "medium",
+          "effort": {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "xhigh",
+            "on": "medium",
+            "off": "none"
+          },
+          "extraBody": {
+            "venice_parameters": {
+              "include_venice_system_prompt": false
+            }
+          }
+        },
+        {
+          "name": "glm-5.3-flash:venice",
+          "id": "z-ai-glm-5-3-flash",
+          "family": "glm",
+          "contextLength": 131072,
+          "maxOutput": 32768,
+          "capabilities": [
+            "completion",
+            "tools",
+            "thinking",
+            "vision"
+          ],
+          "extraBody": {
+            "venice_parameters": {
+              "include_venice_system_prompt": false
+            }
+          }
+        },
+        {
+          "name": "venice-unrestricted-1.2:venice",
+          "id": "venice-uncensored-1-2",
+          "family": "venice",
+          "contextLength": 65536,
+          "maxOutput": 8192,
+          "capabilities": [
+            "completion",
+            "tools",
+            "vision"
+          ],
+          "extraBody": {
+            "venice_parameters": {
+              "include_venice_system_prompt": false
+            }
+          }
         }
       ]
     },

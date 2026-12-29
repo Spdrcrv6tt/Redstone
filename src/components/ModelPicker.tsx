@@ -36,8 +36,8 @@ export function modelDetails(m: ModelInfo): string {
 /** "qwen4:35b-a3b-64k" -> "Qwen4 35B": the way assistant apps name their models (as the iPhone app does). */
 export function shortModelName(name: string): string {
   const [base, tag = ""] = name.split(":");
-  // "gemini-3.8-flash-lite" -> "Gemini 3.8 Flash Lite"
-  if (/^gemini-/i.test(base)) return base.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+  // "gemini-3.8-flash-lite" -> "Gemini 3.8 Flash Lite", "kimi-k3.1-pro" -> "Kimi K3.1 Pro", "glm-5.3-flash" -> "GLM 5.3 Flash"
+  if (/^(gemini|kimi|grok|qwen|venice)-/i.test(base)) return base.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
   const pretty = base
     .replace(/^qwen/i, "Qwen")
     .replace(/^gemma/i, "Gemma")
@@ -45,7 +45,7 @@ export function shortModelName(name: string): string {
     .replace(/^deepseek/i, "DeepSeek")
     .replace(/^mistral/i, "Mistral")
     .replace(/^phi/i, "Phi")
-    .replace(/^glm-?/i, "GLM ");
+    .replace(/^glm-?(.*)$/i, (_, rest: string) => `GLM ${rest.split("-").map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(" ")}`);
   const size = tag.match(/^(\d+(?:\.\d+)?)b\b/i);
   return size ? `${pretty} ${size[1]}B` : pretty;
 }

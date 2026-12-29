@@ -39,7 +39,8 @@ ignored), `REDSTONE_DATA_DIR` (default `D:\OLLAMA_HOST\redstone-data`), `COMFYUI
 
 Besides the Ollama models, the model list can offer models from online services that speak the OpenAI Chat
 Completions API: Gemini on Google Cloud's Vertex AI (`gemini-3.8-flash:vertex`, `gemini-3.5-flash-lite:vertex`), GLM
-5.4 on OpenRouter or Amazon Bedrock, and others the same way. Vertex AI signs in with a service-account key (the JSON
+5.4 on OpenRouter or Amazon Bedrock, six models on Venice (`glm-5.4:venice` and others, all ones Venice runs with no
+data retention; key file `keys\venice.key`), and others the same way. Vertex AI signs in with a service-account key (the JSON
 key file Google gives, saved as `keysertex-sa.json`; its account needs only the Vertex AI User role), which also
 names the project; it bills the Cloud project.
 `config/models.json` lists each provider (address, models, think levels and how they map to the service's
